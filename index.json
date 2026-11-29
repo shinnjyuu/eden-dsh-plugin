@@ -4,5 +4,34 @@
     "zh": "伊甸插件库",
     "en": "Eden Plugins"
   },
-  "plugins": []
+  "plugins": [
+    {
+      "name": "@local/zentao-panel",
+      "title": {
+        "zh": "禅道面板",
+        "en": "ZenTao Panel"
+      },
+      "description": {
+        "zh": "在工作会话中浏览和搜索禅道的 Bug 与需求，查看详情并处理记录。",
+        "en": "Browse, search, and manage ZenTao bugs and stories from Work sessions."
+      },
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/a1dbb115e24acd6bd4513f93c33b913cc2bebbd7/plugins/zentao-panel/icon.svg",
+      "repository": {
+        "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
+        "directory": "plugins/zentao-panel"
+      },
+      "versions": [
+        {
+          "version": "1.2.2",
+          "publishTimestamp": 1795949565,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
+            "commit": "a1dbb115e24acd6bd4513f93c33b913cc2bebbd7",
+            "path": "plugins/zentao-panel"
+          }
+        }
+      ]
+    }
+  ]
 }
