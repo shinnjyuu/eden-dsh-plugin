@@ -1,7 +1,8 @@
 # 伊甸插件库
 
-伊甸桌面端的「插件 → 发现 → 伊甸插件库」读取本仓库 `main` 分支根目录的 `index.json`。 [索引文件](index.json)
-索引记录可安装的插件版本和来源。禅道面板是本仓库采用 Git 子目录分发的示例。 [禅道面板](plugins/zentao-panel/README.md)
+目录页面打开时从 `main` 分支的 `index.json` 读取当前收录的插件，按本仓库维护和外部收录分组。 [浏览插件目录](https://shinnjyuu.github.io/eden-dsh-plugin/) · [索引文件](index.json)
+
+在伊甸桌面端打开「插件 → 发现 → 伊甸插件库」，点击刷新即可查看和安装。
 
 ## 收录 Git 插件
 
@@ -26,6 +27,8 @@
 插件发布到 npm 后，在 `versions` 中填写已发布的包版本和时间。`source` 用 `{"type": "npm"}`。指定 npm 源时，在 `source` 内加 `registry`。
 
 ## 更新和下架
+
+优先用 `repository.url` 判断插件归属，缺省时使用 Git 安装来源。npm 插件也可以填写 `repository.url` 提供源码链接。
 
 - **更新**。先发布插件的新版本，再向该插件的 `versions` 加一条记录。Git 来源指向新版本的完整提交 SHA，旧版本仍指向各自的提交。
 - **下架**。从 `versions` 移除对应版本。最后一个版本下架时，移除整个插件条目。用户仍可在「已安装」中管理自己的副本。
