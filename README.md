@@ -27,7 +27,7 @@
 
 ## 更新和下架
 
-- **更新**。先发布插件的新版本，再向该插件的 `versions` 加一条记录。Git 来源指向新版本的完整提交 SHA，旧版本仍指向各自的提交。
+- **更新**。先发布插件的新版本，再更新该插件的 `versions`。自维护插件只在索引中列出最新版，Git 来源指向该版本的完整提交 SHA。
 - **下架**。从 `versions` 移除对应版本。最后一个版本下架时，移除整个插件条目。用户仍可在「已安装」中管理自己的副本。
 
 字段规范见 [DSH 插件索引格式](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.2/.agents/notes/implemented/feature/2026-10-02-plugin-market-index-format.zh.md)。

@@ -16,7 +16,7 @@ const makeHost = () => {
   const ctx = {
     effect(fn) { return fn(); },
     webServer: { register() { return () => {}; } },
-    connection: { requestRejection() {} }, tools: { register() { return () => {}; } },
+    tools: { register() { return () => {}; } },
     commands: { register(def) { commands.set(def.name, def); return () => commands.delete(def.name); } },
     systemPrompt: { section() { return () => {}; } },
     inject(_keys, fn) { fn(this); },

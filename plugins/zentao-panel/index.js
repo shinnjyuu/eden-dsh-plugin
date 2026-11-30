@@ -2,8 +2,8 @@ import { ZenTaoClient, ROUTE_PREFIX } from './zentao.js';
 
 const name = 'zentao-panel';
 
-/** The route carrier, the trust fence guarding every route, and the tool registry. */
-const inject = ['webServer', 'connection', 'tools', 'configEditor'];
+/** Host services used by the proxy, tool registry, and connection settings. */
+const inject = ['webServer', 'tools', 'configEditor'];
 
 /** Connection-setting defaults applied when the user has not configured anything. */
 const CONNECTION_DEFAULTS = {
@@ -265,22 +265,21 @@ function apply(ctx, config) {
     }
   }
 
-  // --- Browser proxy routes (behind the connection trust fence) ---
+  // --- Authenticated browser proxy routes ---
 
-  /** Answer an untrusted/unauthenticated request; true when it was rejected. */
-  const rejected = (req, res) => {
-    const rejection = ctx.connection.requestRejection(req);
-    if (rejection === undefined) return false;
-    res.statusCode = rejection;
-    res.end();
+  /** Only the owner can use the ZenTao account saved in this profile. */
+  const rejectNonOwner = (peer, res) => {
+    if (peer?.principal?.kind === 'owner') return false;
+    sendJson(res, 403, { ok: false, code: 'forbidden', message: '当前工作区用户无权访问禅道连接' });
     return true;
   };
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: ROUTE_PREFIX,
-    handler: async (req, res) => {
-      if (rejected(req, res)) return;
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (rejectNonOwner(peer, res)) return;
       if (req.method !== 'POST') {
         sendMethodNotAllowed(res, 'POST');
         return;
@@ -315,9 +314,10 @@ function apply(ctx, config) {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
-    path: `${ROUTE_PREFIX}/file/`,
-    handler: async (req, res) => {
-      if (rejected(req, res)) return;
+    path: `${ROUTE_PREFIX}/file`,
+    auth: 'required',
+    handler: async (req, res, peer) => {
+      if (rejectNonOwner(peer, res)) return;
       if (req.method !== 'GET') {
         sendMethodNotAllowed(res, 'GET');
         return;
