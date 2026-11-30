@@ -15,6 +15,7 @@
         "zh": "在工作会话中浏览和搜索禅道的 Bug 与需求，查看详情并处理记录。",
         "en": "Browse, search, and manage ZenTao bugs and stories from Work sessions."
       },
+      "author": "方子谦",
       "icon": "https://gitea.shenshou.site/root/eden-dsh-plugin/raw/commit/afddc750bb2e9ab5feddd22baf5ea2af23d01bdb/plugins/zentao-panel/icon.svg",
       "repository": {
         "url": "https://gitea.shenshou.site/root/eden-dsh-plugin",
