@@ -1,6 +1,6 @@
 # 伊甸插件库
 
-伊甸桌面端的「插件 → 发现 → 伊甸插件库」读取本仓库 `main` 分支根目录的 `index.json`。 [索引文件](index.json)
+伊甸桌面端的「插件 → 发现 → 伊甸插件库」可读取 GitHub 原始索引或 Gitea 镜像索引。镜像索引中的自维护插件从 Gitea 下载。 [GitHub 索引](index.json) [Gitea 索引](index.gitea.json)
 索引记录可安装的插件版本和来源。禅道面板是本仓库采用 Git 子目录分发的示例。 [禅道面板](plugins/zentao-panel/README.md)
 
 ## 收录 Git 插件
@@ -19,7 +19,7 @@
 | `versions[].source` | `type` 填 `git`，`url` 填 HTTPS 仓库地址，`commit` 填 40 位小写提交 SHA。插件在子目录时，`path` 填目录路径，例如 `plugins/zentao-panel`。 |
 | `versions[].engines.dsh` | 插件声明了 `engines.dsh` 时，填写同一个兼容范围，供「发现」展示兼容性。 |
 
-索引合并到 `main` 后，在伊甸的「发现」中选中「伊甸插件库」并刷新，核对插件名称、版本和安装来源。
+更新原始索引后，运行 `node scripts/sync-gitea-index.mjs` 生成镜像索引，将两个索引一同提交。合并到 `main` 后，等 Gitea 同步，在伊甸的「发现」中刷新并核对插件名称、版本和安装来源。
 
 ## 收录 npm 插件
 

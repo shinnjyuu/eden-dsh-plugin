@@ -1,0 +1,64 @@
+{
+  "format": 1,
+  "title": {
+    "zh": "伊甸插件库",
+    "en": "Eden Plugins"
+  },
+  "plugins": [
+    {
+      "name": "@local/zentao-panel",
+      "title": {
+        "zh": "禅道面板",
+        "en": "ZenTao Panel"
+      },
+      "description": {
+        "zh": "在工作会话中浏览和搜索禅道的 Bug 与需求，查看详情并处理记录。",
+        "en": "Browse, search, and manage ZenTao bugs and stories from Work sessions."
+      },
+      "icon": "https://gitea.shenshou.site/root/eden-dsh-plugin/raw/commit/afddc750bb2e9ab5feddd22baf5ea2af23d01bdb/plugins/zentao-panel/icon.svg",
+      "repository": {
+        "url": "https://gitea.shenshou.site/root/eden-dsh-plugin",
+        "directory": "plugins/zentao-panel"
+      },
+      "versions": [
+        {
+          "version": "1.2.3",
+          "publishTimestamp": 1796022263,
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://gitea.shenshou.site/root/eden-dsh-plugin",
+            "commit": "afddc750bb2e9ab5feddd22baf5ea2af23d01bdb",
+            "path": "plugins/zentao-panel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@xmanrui/dsh-im",
+      "title": "DSH IM",
+      "description": {
+        "zh": "将微信、飞书、企业微信、钉钉、QQ、Telegram 等消息渠道接入 DeepSeek Harness。此试用版包含 PR #644 的兼容修复。",
+        "en": "Connect WeChat, Feishu, WeCom, DingTalk, QQ, Telegram, and other messaging channels to DeepSeek Harness. This catalog pins the compatibility preview from PR #644."
+      },
+      "author": "xmanrui",
+      "icon": "https://raw.githubusercontent.com/xmanrui/dsh-im/c826bfa415d79669d8ebba206cf4a1eac554d8e2/assets/logo-plugin-message-link-gradient.webp",
+      "repository": {
+        "url": "https://github.com/xmanrui/dsh-im"
+      },
+      "versions": [
+        {
+          "version": "5.11.0",
+          "publishTimestamp": 1795684268,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xmanrui/dsh-im",
+            "commit": "79a53b2bc046fa7ec0f48af2983c0d0b8fbb4714"
+          }
+        }
+      ]
+    }
+  ]
+}
