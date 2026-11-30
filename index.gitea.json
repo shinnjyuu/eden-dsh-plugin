@@ -36,30 +36,6 @@
           }
         }
       ]
-    },
-    {
-      "name": "@xmanrui/dsh-im",
-      "title": "DSH IM",
-      "description": {
-        "zh": "将微信、飞书、企业微信、钉钉、QQ、Telegram 等消息渠道接入 DeepSeek Harness。此试用版包含 PR #644 的兼容修复。",
-        "en": "Connect WeChat, Feishu, WeCom, DingTalk, QQ, Telegram, and other messaging channels to DeepSeek Harness. This catalog pins the compatibility preview from PR #644."
-      },
-      "author": "xmanrui",
-      "icon": "https://raw.githubusercontent.com/xmanrui/dsh-im/c826bfa415d79669d8ebba206cf4a1eac554d8e2/assets/logo-plugin-message-link-gradient.webp",
-      "repository": {
-        "url": "https://github.com/xmanrui/dsh-im"
-      },
-      "versions": [
-        {
-          "version": "5.11.0",
-          "publishTimestamp": 1795684268,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/xmanrui/dsh-im",
-            "commit": "79a53b2bc046fa7ec0f48af2983c0d0b8fbb4714"
-          }
-        }
-      ]
     }
   ]
 }
