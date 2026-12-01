@@ -1,0 +1,42 @@
+{
+  "name": "@local/jenkins-panel",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "description": "Browse Jenkins builds and run confirmed jobs from Eden Work",
+  "engines": {
+    "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "jenkins.js",
+    "connection.js",
+    "client.js",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

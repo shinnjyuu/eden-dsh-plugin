@@ -1,0 +1,3 @@
+- insert:
+    - id: jenkins-panel
+      name: '@local/jenkins-panel'

@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { JenkinsClient, normalizeConnection, validateParameters } from '../jenkins.js';
+import { account, createJenkinsFixture, folder, job, lint, password, token, unsupported } from './jenkins-fixture.mjs';
+
+function client(fixture, mode = 'token') {
+  return new JenkinsClient(normalizeConnection({
+    baseURL: fixture.baseURL, username: account, authMode: mode, secret: mode === 'token' ? token : password,
+  }));
+}
+
+test('keeps the Jenkins context path and rejects addresses containing user info', () => {
+  const reference = { baseURL: 'http://controller.example.test/jenkins/', username: account, authMode: 'token', secret: token };
+  assert.equal(normalizeConnection(reference).baseURL, reference.baseURL);
+  assert.throws(() => normalizeConnection({ ...reference, baseURL: 'http://user@controller.example.test/jenkins' }), { code: 'bad-request' });
+});
+
+test('finds a branch job through its view and folder and keeps Jenkins parameter defaults', async t => {
+  const fixture = await createJenkinsFixture();
+  t.after(fixture.close);
+  const api = client(fixture);
+  await api.verifyConnection();
+  assert.deepEqual((await api.list()).views, ['Team Builds']);
+  assert.equal((await api.list({ folder })).jobs[0].fullName, job);
+  assert.equal((await api.list({ view: 'Team Builds', query: 'feature/test' })).jobs[0].fullName, job);
+  const detail = await api.job(job);
+  assert.match(detail.url, /feature%252Ftest\/$/);
+  assert.deepEqual(validateParameters(detail, { BRANCH: 'develop' }), { BRANCH: 'develop', RETRY: false, TARGET: 'test' });
+  assert.throws(() => validateParameters(detail, { TARGET: 'production' }), { code: 'bad-request' });
+  assert.throws(() => validateParameters(detail, { UNKNOWN: 'test' }), { code: 'bad-request' });
+  assert.equal((await api.status(detail)).state, 'no-build');
+  const managed = await api.job(unsupported);
+  assert.deepEqual(managed.unsupported, ['CREDENTIAL']);
+  assert.ok(!JSON.stringify(managed).includes('fixture-private-default'));
+  assert.throws(() => validateParameters(managed), { code: 'unsupported-parameters' });
+});
+
+test('uses the crumb session in password mode and the correct request for a token build', async t => {
+  const fixture = await createJenkinsFixture();
+  t.after(fixture.close);
+  const fromPassword = client(fixture, 'password');
+  const fromToken = client(fixture);
+  await Promise.all([fromPassword.verifyConnection(), fromToken.verifyConnection()]);
+  const first = await fromPassword.start(await fromPassword.job(job), { BRANCH: 'feature/test', RETRY: true }, () => {});
+  const second = await fromToken.start(await fromToken.job(lint), {}, () => {});
+  assert.equal(fixture.crumbCount(), 1);
+  assert.deepEqual(fixture.submitted[0].parameters, { BRANCH: 'feature/test', RETRY: 'true', TARGET: 'test' });
+  assert.equal(fixture.submitted[0].mode, 'password');
+  assert.equal(fixture.submitted[0].method, 'buildWithParameters');
+  assert.equal(fixture.submitted[1].method, 'build');
+  assert.equal(fixture.submitted[1].crumb, undefined);
+  assert.deepEqual([first, second], [{ state: 'queued', queueId: 1 }, { state: 'queued', queueId: 2 }]);
+});
+
+test('keeps two builds of the same job tied to their queue IDs after Jenkins expires their queue entries', async t => {
+  const fixture = await createJenkinsFixture();
+  t.after(fixture.close);
+  const api = client(fixture);
+  const detail = await api.job(job);
+  const first = await api.start(detail, { BRANCH: 'first' }, () => {});
+  const second = await api.start(detail, { BRANCH: 'second' }, () => {});
+  assert.equal((await api.status(detail, { queueId: first.queueId })).state, 'queued');
+  fixture.finish(fixture.submitted[1], 7, { result: 'FAILURE' });
+  fixture.finish(fixture.submitted[0], 8);
+  fixture.submitted[0].purged = true;
+  const latest = await api.job(job);
+  assert.equal((await api.status(latest, { queueId: first.queueId })).build.number, 8);
+  assert.equal((await api.status(latest, { queueId: second.queueId })).build.number, 7);
+  await assert.rejects(() => api.status({ fullName: lint }, { queueId: second.queueId }), { code: 'mismatched-queue' });
+});
+
+test('returns a bounded log tail, honors Jenkins offsets and handles older full-text log endpoints', async t => {
+  const fixture = await createJenkinsFixture();
+  t.after(fixture.close);
+  const api = client(fixture);
+  const detail = await api.job(job);
+  await api.start(detail, {}, () => {});
+  const build = fixture.finish(fixture.submitted[0], 14);
+  build.log = 'hello\n';
+  const first = await api.log(job, 14);
+  build.log += 'Password=' + password + '\nAuthorization: Bearer fixture-opaque-secret\nfinished\n';
+  const append = await api.log(job, 14, first.cursor);
+  assert.ok(!append.text.includes('hello'));
+  assert.ok(!append.text.includes(password));
+  assert.ok(!append.text.includes('fixture-opaque-secret'));
+  assert.match(append.text, /finished/);
+  assert.ok((await api.log(job, 14, 0, 10)).truncated);
+  fixture.useFullLog();
+  assert.ok((await api.log(job, 14, first.cursor)).reset);
+  assert.equal((await api.stages(job, 14))[0].name, 'Test');
+});
+
+test('an ambiguous Jenkins response leaves the submission for reconciliation without retrying', async t => {
+  const fixture = await createJenkinsFixture();
+  t.after(fixture.close);
+  const api = client(fixture);
+  fixture.makeUncertain();
+  assert.deepEqual(await api.start(await api.job(job), {}, () => {}), { state: 'uncertain' });
+  assert.equal(fixture.submitted.length, 1);
+  assert.equal((await api.queue(job))[0].id, fixture.submitted[0].id);
+  assert.throws(() => api.resolve('https://another-controller.example.test/jenkins/queue/item/1/'), { code: 'invalid-jenkins-url' });
+});
