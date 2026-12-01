@@ -5,8 +5,7 @@ import { test } from 'node:test';
 
 const source = (await readFile(new URL('../client.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 
-// Extract the pure helpers verbatim from the shipped source, then exercise
-// them directly. No React, DOM, or panel rendering is emulated here.
+// Exercise the shipped helpers directly, with small element fixtures for rich text.
 const slice = (name) => {
   const start = source.indexOf(`function ${name}(`);
   const end = source.indexOf('\n    }\n', start);
@@ -17,8 +16,90 @@ const module = vm.runInNewContext(`
   ${slice('listNoticeText')}
   ${slice('parseToolJson')}
   ${slice('readCommandCard')}
-  ({ listNoticeText, parseToolJson, readCommandCard });
-`);
+  const FILE_PREFIX = '/zentao-api/file/';
+  ${slice('previewFileUrl')}
+  ${slice('resolveWebUrl')}
+  ${slice('richImageSource')}
+  ({ listNoticeText, parseToolJson, readCommandCard, richImageSource });
+`, { URL });
+
+class ElementFixture {
+  constructor(localName, attributes = {}, childNodes = []) {
+    this.localName = localName;
+    this.attributes = attributes;
+    this.childNodes = childNodes;
+    this.style = {};
+  }
+
+  getAttribute(name) { return this.attributes[name] ?? null; }
+  querySelector(tag) { return this.childNodes.find(node => node.localName === tag); }
+}
+
+const view = vm.runInNewContext(`
+  const FILE_PREFIX = '/zentao-api/file/';
+  ${source.slice(source.indexOf('    function previewFileUrl('), source.indexOf('    function RichText('))}
+  ${slice('PreviewImage')}
+  ({ renderRichText, PreviewImage });
+`, {
+  URL,
+  Node: { TEXT_NODE: 3 },
+  HTMLElement: ElementFixture,
+  React: { useState: (value) => [value, () => {}], useCallback: (fn) => fn },
+  h: (type, props, ...children) => ({ type, props, children }),
+});
+
+test('linked rich images render as preview controls inside the original text order', () => {
+  const base = new URL('https://zentao.example.test/zentao/');
+  const linkedImage = new ElementFixture('a', { href: 'https://other.example.test/' }, [
+    new ElementFixture('img', { src: 'file-read-7.png', alt: '截图', width: '320', height: '120' }),
+  ]);
+  const [before, wrapper, after] = view.renderRichText([
+    { nodeType: 3, textContent: '[结果]' },
+    linkedImage,
+    { nodeType: 3, textContent: '[期望]' },
+  ], (key) => key, base);
+  assert.equal(before, '[结果]');
+  assert.equal(after, '[期望]');
+  assert.equal(wrapper.type, 'span');
+  assert.equal(wrapper.props.href, undefined);
+  const control = wrapper.children[0][0];
+  assert.equal(control.type, view.PreviewImage);
+  assert.equal(control.props.src, '/zentao-api/file/7?preview=1');
+  assert.equal(control.props.width, '320px');
+  assert.equal(control.props.height, undefined);
+});
+
+test('an unavailable image renders a localized placeholder', () => {
+  const result = view.PreviewImage({ t: (key) => key, src: null, alt: '测试图片' });
+  assert.equal(result.type, 'span');
+  assert.equal(result.props.role, 'status');
+  assert.equal(result.children[0], 'image.failed');
+});
+
+test('rich images resolve local file IDs from relative and absolute ZenTao URLs', () => {
+  const base = new URL('https://zentao.example.test/work/zentao/');
+  for (const src of [
+    'file-read-14928.png',
+    './file-read-14928.PNG',
+    '/work/zentao/file-read-14928.png',
+    'https://zentao.example.test/work/zentao/file-read-14928.png?cache=2#original',
+    '//zentao.example.test/work/zentao/file-read-14928.png',
+  ]) {
+    assert.equal(module.richImageSource(src, base), '/zentao-api/file/14928?preview=1');
+  }
+});
+
+test('images outside the configured ZenTao instance keep their own URL', () => {
+  const base = new URL('https://zentao.example.test/zentao/');
+  for (const src of [
+    'https://example.test/zentao/file-read-7.png',
+    'https://zentao.example.test/other/file-read-7.png',
+  ]) {
+    assert.equal(module.richImageSource(src, base), src);
+  }
+  assert.equal(module.richImageSource('javascript:example', base), null);
+  assert.equal(module.richImageSource('', base), null);
+});
 
 test('list truncation notice shows only when loaded rows fall below total', () => {
   const t = (key, vars) => `${key} shown=${vars?.shown}`;

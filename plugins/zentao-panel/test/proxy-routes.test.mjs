@@ -59,12 +59,12 @@ test('owner can read connection settings through the authenticated proxy', async
   });
 });
 
-test('owner can preview an attachment through the authenticated proxy', async (t) => {
-  t.mock.method(ZenTaoClient.prototype, 'fileMeta', async () => ({ extension: 'png' }));
-  const image = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+test('owner can preview an octet-stream image through the authenticated proxy', async (t) => {
+  t.mock.method(ZenTaoClient.prototype, 'fileMeta', async () => ({ extension: '.PNG' }));
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQeUAAAAASUVORK5CYII=', 'base64');
   const preview = t.mock.method(ZenTaoClient.prototype, 'getBinary', async () => ({
     bytes: image,
-    contentType: 'image/png',
+    contentType: 'application/octet-stream',
     fileName: 'preview.png',
   }));
   const route = registerRoutes().get('/zentao-api/file');
@@ -72,9 +72,53 @@ test('owner can preview an attachment through the authenticated proxy', async (t
   const response = await request(route, owner, { url: '/zentao-api/file/7' });
   assert.equal(response.statusCode, 200);
   assert.equal(response.headers.get('content-type'), 'image/png');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(response.headers.get('cache-control'), 'private, max-age=600');
   assert.deepEqual(response.content, image);
   assert.deepEqual(preview.mock.calls[0].arguments, ['/files/7/preview?fileID=7']);
+});
+
+test('an inline image uses the preview route even without a known metadata extension', async (t) => {
+  t.mock.method(ZenTaoClient.prototype, 'fileMeta', async () => ({ extension: null }));
+  const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  const preview = t.mock.method(ZenTaoClient.prototype, 'getBinary', async () => ({
+    bytes: image, contentType: 'application/octet-stream',
+  }));
+  const route = registerRoutes().get('/zentao-api/file');
+  const response = await request(route, owner, { url: '/zentao-api/file/8?preview=1' });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers.get('content-type'), 'image/gif');
+  assert.deepEqual(preview.mock.calls[0].arguments, ['/files/8/preview?fileID=8']);
+});
+
+test('the preview proxy rejects a login page, an error document, and an empty response', async (t) => {
+  t.mock.method(ZenTaoClient.prototype, 'fileMeta', async () => ({ extension: 'png' }));
+  const responses = [
+    Buffer.from('<html>Sign in</html>'),
+    Buffer.from('{"status":"fail","message":"Unavailable"}'),
+    Buffer.alloc(0),
+  ];
+  t.mock.method(ZenTaoClient.prototype, 'getBinary', async () => ({
+    bytes: responses.shift(), contentType: 'image/png',
+  }));
+  const route = registerRoutes().get('/zentao-api/file');
+  for (const _ of responses.slice()) {
+    const response = await request(route, owner, { url: '/zentao-api/file/9?preview=1' });
+    assert.equal(response.statusCode, 502);
+    assert.equal(JSON.parse(response.content).code, 'upstream-failed');
+  }
+});
+
+test('non-image attachments still use the download endpoint', async (t) => {
+  t.mock.method(ZenTaoClient.prototype, 'fileMeta', async () => ({ extension: 'pdf' }));
+  const download = t.mock.method(ZenTaoClient.prototype, 'getBinary', async () => ({
+    bytes: Buffer.from('%PDF-1.7'), contentType: 'application/pdf', fileName: 'notes.pdf',
+  }));
+  const route = registerRoutes().get('/zentao-api/file');
+  const response = await request(route, owner, { url: '/zentao-api/file/10' });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers.get('content-type'), 'application/pdf');
+  assert.deepEqual(download.mock.calls[0].arguments, ['/files/10/download']);
 });
 
 test('requests without an owner are rejected before accessing ZenTao', async (t) => {
@@ -88,7 +132,7 @@ test('requests without an owner are rejected before accessing ZenTao', async (t)
       },
     });
     const attachment = await request(routes.get('/zentao-api/file'), peer, {
-      url: '/zentao-api/file/7',
+      url: '/zentao-api/file/7?preview=1',
     });
     for (const response of [connections, attachment]) {
       assert.equal(response.statusCode, 403);

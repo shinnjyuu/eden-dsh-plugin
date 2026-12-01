@@ -36,6 +36,24 @@ const Config = {
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_PAGE_BUGS = 200;
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
+const IMAGE_SIGNATURES = [
+  ['image/png', Buffer.from('89504e470d0a1a0a', 'hex')],
+  ['image/jpeg', Buffer.from('ffd8ff', 'hex')],
+  ['image/gif', Buffer.from('GIF87a')],
+  ['image/gif', Buffer.from('GIF89a')],
+  ['image/bmp', Buffer.from('BM')],
+];
+
+/** ZenTao can label previews as octet-stream or return a login page with HTTP 200. */
+function previewContentType(bytes) {
+  if (bytes.length < 12) return null;
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') {
+    return 'image/webp';
+  }
+  return IMAGE_SIGNATURES.find(([, signature]) => bytes.subarray(0, signature.length).equals(signature))?.[0] ?? null;
+}
+
 /** Per-account tool call budget per process hour (write operations stay out of scope). */
 const TOOL_RATE_LIMIT = { windowMs: 60 * 60 * 1000, max: 240 };
 
@@ -322,20 +340,24 @@ function apply(ctx, config) {
         sendMethodNotAllowed(res, 'GET');
         return;
       }
-      const id = new URL(String(req.url), 'http://localhost').pathname.slice(ROUTE_PREFIX.length + '/file/'.length);
+      const requestURL = new URL(String(req.url), 'http://localhost');
+      const id = requestURL.pathname.slice(ROUTE_PREFIX.length + '/file/'.length);
       if (!/^\d+$/.test(id)) {
         sendJson(res, 400, { ok: false, code: 'bad-request', message: '文件 ID 必须是数字' });
         return;
       }
       const meta = await client.fileMeta(id).catch(() => null);
-      const ext = meta?.extension ? String(meta.extension).replace(/[^A-Za-z0-9]/g, '').slice(0, 8) : '';
-      const kind = ext === 'png' || ext === 'jpg' || ext === 'jpeg' || ext === 'gif' || ext === 'webp' || ext === 'bmp' ? 'preview' : 'download';
+      const ext = String(meta?.extension ?? '').trim().replace(/^\./, '').toLowerCase();
+      const preview = requestURL.searchParams.get('preview') === '1' || IMAGE_EXTENSIONS.has(ext);
       try {
-        const file = kind === 'preview'
+        const file = preview
           ? await client.getBinary(`/files/${id}/preview?fileID=${id}`)
           : await client.getBinary(`/files/${id}/download`);
+        const contentType = preview ? previewContentType(file.bytes) : file.contentType;
+        if (contentType === null) throw new Error('禅道未返回有效的图片');
         res.statusCode = 200;
-        res.setHeader('content-type', file.contentType);
+        res.setHeader('content-type', contentType);
+        res.setHeader('x-content-type-options', 'nosniff');
         res.setHeader('cache-control', 'private, max-age=600');
         if (file.fileName) res.setHeader('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.fileName)}`);
         res.end(file.bytes);

@@ -1,6 +1,6 @@
 {
   "name": "@local/zentao-panel",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "engines": {
     "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
   },
@@ -36,6 +36,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-tool",
         "@deepseek-ai/dsh-client-ui-chat",

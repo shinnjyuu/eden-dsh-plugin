@@ -2,6 +2,7 @@ window.__ModuleLoader__.load({
   id: '@local/zentao-panel',
   factory(require) {
     const React = require('react');
+    const { ImageLightbox } = require('@deepseek-ai/dsh-client-ui-primitives/client');
     const h = React.createElement;
 
     const NS = 'zentao.panel';
@@ -159,6 +160,11 @@ window.__ModuleLoader__.load({
       'attachments.empty': '详情中未发现内嵌图片或附件',
       'attachments.count': '{count} 个文件',
       'attachment.open': '打开附件 #{id}',
+      'image.alt': '正文图片',
+      'image.open': '预览图片：{name}',
+      'image.preview': '图片预览',
+      'image.close': '关闭图片预览',
+      'image.failed': '图片加载失败',
       'error.title': '无法加载禅道数据',
       'error.notConfigured': '尚未配置禅道连接，请点击右上角「连接」填写地址和账号',
       'meta.status.active': '激活',
@@ -301,6 +307,11 @@ window.__ModuleLoader__.load({
       'attachments.empty': 'No embedded images or attachments found',
       'attachments.count': '{count} files',
       'attachment.open': 'Open attachment #{id}',
+      'image.alt': 'Inline image',
+      'image.open': 'Preview image: {name}',
+      'image.preview': 'Image preview',
+      'image.close': 'Close image preview',
+      'image.failed': 'Could not load image',
       'error.title': 'Cannot load ZenTao data',
       'error.notConfigured': 'No ZenTao connection configured — click "Connect" to fill in the server URL and account',
       'meta.status.active': 'Active',
@@ -339,13 +350,78 @@ window.__ModuleLoader__.load({
 
     const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
 
-    /** Strip scripts, frames, and inline event handlers from one rich-text field. */
-    function sanitizeHtml(html) {
-      return String(html ?? '')
-        .replace(/<\s*(script|iframe|object|embed|link|meta|style)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
-        .replace(/<\s*(script|iframe|object|embed|link|meta|style)[^>]*\/?\s*>/gi, '')
-        .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-        .replace(/javascript\s*:/gi, '');
+    function previewFileUrl(id) {
+      return `${FILE_PREFIX}${id}?preview=1`;
+    }
+
+    function resolveWebUrl(value, base) {
+      if (!value?.trim()) return null;
+      try {
+        const url = new URL(value, base);
+        if ((url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password) return url;
+      } catch { /* Invalid relative or absolute address. */ }
+      return null;
+    }
+
+    function richImageSource(src, base) {
+      const url = resolveWebUrl(src, base);
+      if (url && base && url.origin === base.origin && url.pathname.startsWith(base.pathname)) {
+        const file = /^file-read-(\d+)(?:\.[a-z0-9]+)?$/i.exec(url.pathname.slice(base.pathname.length));
+        if (file) return previewFileUrl(file[1]);
+      }
+      if (/^data:image\/(?:png|jpeg|gif|webp|bmp);base64,/i.test(src)) return src;
+      return url?.href ?? null;
+    }
+
+    const RICH_TEXT_TAGS = new Set(
+      'a b blockquote br caption code col colgroup dd del div dl dt em h1 h2 h3 h4 h5 h6 hr i li mark ol p pre s small span strong sub sup table tbody td tfoot th thead tr u ul'.split(' '),
+    );
+    const RICH_TEXT_OMIT = new Set(['script', 'style', 'iframe', 'object', 'embed', 'template', 'noscript', 'form']);
+    const RICH_TEXT_STYLE = [
+      'color', 'backgroundColor', 'fontSize', 'fontStyle', 'fontWeight', 'lineHeight',
+      'textAlign', 'textDecoration', 'verticalAlign', 'whiteSpace', 'paddingLeft', 'width',
+    ];
+
+    /** Render formatting from an inert document fragment with explicit tags and attributes. */
+    function renderRichText(nodes, t, base) {
+      return Array.from(nodes, (node, key) => {
+        if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+        if (!(node instanceof HTMLElement) || RICH_TEXT_OMIT.has(node.localName)) return null;
+        if (node.localName === 'img') {
+          const src = richImageSource(node.getAttribute('src')?.trim() ?? '', base);
+          const alt = node.getAttribute('alt') || t('image.alt');
+          const width = node.getAttribute('width')?.trim() ?? '';
+          const size = /^\d+(?:\.\d+)?%?$/.test(width) ? (width.endsWith('%') ? width : `${width}px`) : undefined;
+          return h(PreviewImage, { key, t, src, alt, width: node.style.width || size });
+        }
+
+        const children = node.childNodes.length > 0 ? renderRichText(node.childNodes, t, base) : undefined;
+        // A linked image has its own button, so its surrounding link becomes formatting.
+        const tag = node.localName === 'a' && node.querySelector('img') ? 'span' : node.localName;
+        if (!RICH_TEXT_TAGS.has(tag)) return h(React.Fragment, { key }, children);
+        const style = {};
+        for (const property of RICH_TEXT_STYLE) {
+          if (node.style[property]) style[property] = node.style[property];
+        }
+        const props = { key, style, title: node.getAttribute('title') ?? undefined };
+        if (tag === 'a') {
+          props.href = resolveWebUrl(node.getAttribute('href'), base)?.href;
+          props.target = '_blank';
+          props.rel = 'noopener noreferrer';
+        }
+        if (tag === 'td' || tag === 'th') {
+          props.colSpan = node.getAttribute('colspan') ?? undefined;
+          props.rowSpan = node.getAttribute('rowspan') ?? undefined;
+        }
+        return h(tag, props, children);
+      });
+    }
+
+    function RichText({ t, html, baseURL }) {
+      const base = resolveWebUrl(baseURL ? `${baseURL.replace(/\/+$/, '')}/` : '');
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      return h('div', { className: 'zentao-steps' }, renderRichText(template.content.childNodes, t, base));
     }
 
     function formatDateTime(value) {
@@ -595,6 +671,36 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function PreviewImage({ t, src, alt, width, thumbnail = false }) {
+      const [status, setStatus] = React.useState('loading');
+      const [open, setOpen] = React.useState(false);
+      const closePreview = React.useCallback(() => setOpen(false), []);
+      if (!src || status === 'failed') {
+        return h('span', { className: 'zentao-image-failed', role: 'status', title: alt }, t('image.failed'));
+      }
+      return h(React.Fragment, null,
+        h('button', {
+          type: 'button',
+          className: `zentao-image-button ${thumbnail ? 'zentao-attachment-frame' : 'zentao-inline-image'}`,
+          style: width ? { width } : undefined,
+          'aria-label': t('image.open', { name: alt }),
+          'aria-haspopup': 'dialog',
+          disabled: status !== 'ready',
+          onClick: (event) => {
+            event.currentTarget.focus();
+            setOpen(true);
+          },
+        }, h('img', {
+          src, alt, loading: thumbnail ? 'lazy' : undefined, referrerPolicy: 'no-referrer',
+          onLoad: () => setStatus('ready'),
+          onError: () => setStatus('failed'),
+        })),
+        open ? h(ImageLightbox, {
+          src, alt, labels: { dialog: t('image.preview'), close: t('image.close') }, onClose: closePreview,
+        }) : null,
+      );
+    }
+
     /** Attachments section of the detail pane. */
     function Attachments({ t, richFiles }) {
       if (!richFiles || richFiles.length === 0) {
@@ -603,14 +709,13 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'zentao-attachments' },
         h('div', { className: 'zentao-section-label' }, `${t('attachments.label')} · ${t('attachments.count', { count: richFiles.length })}`),
         h('div', { className: 'zentao-attachment-grid' }, richFiles.map((file) => {
-          const ext = String(file.extension ?? '').toLowerCase();
+          const ext = String(file.extension ?? '').trim().replace(/^\./, '').toLowerCase();
           const isImage = IMAGE_EXTENSIONS.has(ext);
           const url = `${FILE_PREFIX}${file.id}`;
           const name = file.title || (ext ? `#${file.id} .${ext}` : `#${file.id}`);
           return h('div', { className: 'zentao-attachment', key: file.id },
             isImage
-              ? h('a', { href: url, target: '_blank', rel: 'noreferrer', className: 'zentao-attachment-frame', title: name },
-                  h('img', { src: url, alt: name, loading: 'lazy' }))
+              ? h(PreviewImage, { t, src: previewFileUrl(file.id), alt: name, thumbnail: true })
               : h('a', { href: url, target: '_blank', rel: 'noreferrer', className: 'zentao-attachment-link' },
                   `${t('attachment.open', { id: file.id })}`),
             h('span', { className: 'zentao-attachment-name', title: name }, name),
@@ -620,7 +725,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Right pane: one record's detail (bug or story) with write actions. */
-    function RecordDetail({ t, entity, recordId, allowWrites, onLoad, onChanged }) {
+    function RecordDetail({ t, entity, recordId, baseURL, allowWrites, onLoad, onChanged }) {
       const [state, setState] = React.useState({ status: 'loading', detail: null, error: null });
       const reload = React.useCallback(() => {
         setState({ status: 'loading', detail: null, error: null });
@@ -668,11 +773,11 @@ window.__ModuleLoader__.load({
           ))),
           story.spec ? h('div', { className: 'zentao-section' },
             h('div', { className: 'zentao-section-label' }, t('field.spec')),
-            h('div', { className: 'zentao-steps', dangerouslySetInnerHTML: { __html: sanitizeHtml(story.spec) } }),
+            h(RichText, { t, html: story.spec, baseURL }),
           ) : null,
           story.verify ? h('div', { className: 'zentao-section' },
             h('div', { className: 'zentao-section-label' }, t('field.verify')),
-            h('div', { className: 'zentao-steps', dangerouslySetInnerHTML: { __html: sanitizeHtml(story.verify) } }),
+            h(RichText, { t, html: story.verify, baseURL }),
           ) : null,
           h(ActionsBar, { t, entity, record: story, allowWrites, onChanged: () => { reload(); onChanged(); } }),
           h(Attachments, { t, richFiles }),
@@ -701,7 +806,7 @@ window.__ModuleLoader__.load({
         ))),
         bug.steps ? h('div', { className: 'zentao-section' },
           h('div', { className: 'zentao-section-label' }, t('field.steps')),
-          h('div', { className: 'zentao-steps', dangerouslySetInnerHTML: { __html: sanitizeHtml(bug.steps) } }),
+          h(RichText, { t, html: bug.steps, baseURL }),
         ) : null,
         h(ActionsBar, { t, entity, record: bug, allowWrites, onChanged: () => { reload(); onChanged(); } }),
         h(Attachments, { t, richFiles }),
@@ -965,7 +1070,7 @@ window.__ModuleLoader__.load({
                     ? h('div', { className: 'zentao-detail-empty' },
                         h('h2', null, t('detail.empty.title')),
                         h('p', null, t('detail.empty.body')))
-                    : h(RecordDetail, { key: `${entity}:${selectedId}`, t, entity, recordId: selectedId, allowWrites: connection?.allowWrites === true, onLoad: loadRecords, onChanged: loadRecords })),
+                    : h(RecordDetail, { key: `${entity}:${selectedId}`, t, entity, recordId: selectedId, baseURL: connection?.baseURL, allowWrites: connection?.allowWrites === true, onLoad: loadRecords, onChanged: loadRecords })),
               )
             : null,
       );
@@ -1278,7 +1383,12 @@ window.__ModuleLoader__.load({
 .zentao-section { display: flex; flex-direction: column; gap: 6px; }
 .zentao-section-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .zentao-steps { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; background: var(--dsw-alias-bg-layer-2); }
-.zentao-steps img { max-width: 100%; height: auto; border-radius: 6px; }
+.zentao-image-button { max-width: 100%; padding: 0; cursor: zoom-in; }
+.zentao-image-button:disabled { cursor: default; }
+.zentao-image-button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.zentao-inline-image { vertical-align: top; border: 0; border-radius: 6px; background: transparent; }
+.zentao-inline-image img { display: block; width: 100%; max-width: 100%; height: auto; border-radius: inherit; }
+.zentao-image-failed { display: inline-block; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; padding: 4px 8px; }
 .zentao-attachments { display: flex; flex-direction: column; gap: 8px; }
 .zentao-attachments-empty { color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .zentao-attachment-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
