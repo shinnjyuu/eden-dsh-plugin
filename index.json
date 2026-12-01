@@ -36,6 +36,36 @@
           }
         }
       ]
+    },
+    {
+      "name": "@local/jenkins-panel",
+      "title": {
+        "zh": "Jenkins 面板",
+        "en": "Jenkins Panel"
+      },
+      "description": {
+        "zh": "查看 Jenkins 任务、构建和日志，在 Work 中经确认发起构建。",
+        "en": "Browse Jenkins jobs, builds, and logs, and trigger builds with confirmation from Work."
+      },
+      "repository": {
+        "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
+        "directory": "plugins/jenkins-panel"
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1796093393,
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
+            "commit": "7e75ba63dadf2855faf328d844cf4706601b64a7",
+            "path": "plugins/jenkins-panel"
+          }
+        }
+      ]
     }
   ]
 }
