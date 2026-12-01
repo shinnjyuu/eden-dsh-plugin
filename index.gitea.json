@@ -68,6 +68,37 @@
         }
       ],
       "icon": "https://gitea.shenshou.site/root/eden-dsh-plugin/raw/commit/af306ddb9bd32b4d723e7a8edab59415f7223298/plugins/jenkins-panel/icon.png"
+    },
+    {
+      "name": "dsh-generative-ui",
+      "title": {
+        "zh": "生成式界面",
+        "en": "Generative UI"
+      },
+      "description": {
+        "zh": "模型写 TSX，对话里就地渲染成可交互卡片；也能落成右侧画布面板。",
+        "en": "The agent writes TSX and dsh web renders it live inline in chat, or as a canvas panel."
+      },
+      "author": "MindLab Research",
+      "repository": {
+        "url": "https://gitea.shenshou.site/root/eden-dsh-plugin",
+        "directory": "third_party/dsh-generative-ui"
+      },
+      "versions": [
+        {
+          "version": "0.2.1-eden.1",
+          "publishTimestamp": 1796117318,
+          "engines": {
+            "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://gitea.shenshou.site/root/eden-dsh-plugin",
+            "commit": "3ca20b30e52bfeff64501d3582e69621f6e97366",
+            "path": "third_party/dsh-generative-ui"
+          }
+        }
+      ]
     }
   ]
 }
