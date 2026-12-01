@@ -1,9 +1,10 @@
 {
   "name": "@local/jenkins-panel",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "private": true,
   "license": "GPL-3.0-only",
+  "author": "神兽",
   "description": "Browse Jenkins builds and run confirmed jobs from Eden Work",
   "engines": {
     "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
@@ -13,14 +14,22 @@
   },
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js"
+    "./client": "./client.bundle.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.png"
   },
   "files": [
     "index.js",
     "jenkins.js",
+    "parameter-config.js",
     "connection.js",
-    "client.js",
-    "cordis.patch.yml"
+    "client.bundle.js",
+    "cordis.patch.yml",
+    "locale/en.json",
+    "locale/zh.json",
+    "icon.png",
+    "ICON-NOTICE.md"
   ],
   "dsh": {
     "bundle": {

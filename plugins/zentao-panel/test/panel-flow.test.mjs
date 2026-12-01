@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { test } from 'node:test';
 
-const source = (await readFile(new URL('../client.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+const source = (await readFile(new URL('../client.bundle.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 
 // Exercise the shipped helpers directly, with small element fixtures for rich text.
 const slice = (name) => {

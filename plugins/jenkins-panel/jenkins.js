@@ -1,11 +1,14 @@
 import { stripVTControlCharacters } from 'node:util';
+import { extendedChoiceClass, staticCheckboxChoices } from './parameter-config.js';
 
 const ITEM_FIELDS = 'name,fullName,displayName,url,_class,color,buildable,jobs[name]{0,1}';
-const BUILD_FIELDS = 'number,queueId,building,result,timestamp,duration,estimatedDuration';
+const SERVICE_FIELDS = 'actions[parameters[name,value]]';
+const BUILD_FIELDS = 'number,queueId,building,result,timestamp,duration,estimatedDuration,' + SERVICE_FIELDS;
 const PARAMETER_FIELDS = 'name,_class,type,description,choices,defaultParameterValue[value]';
-const JOB_FIELDS = ITEM_FIELDS + ',builds[' + BUILD_FIELDS + ']{0,30},'
-  + 'property[parameterDefinitions[' + PARAMETER_FIELDS + ']],'
+const JOB_FIELDS = ITEM_FIELDS + ',builds[' + BUILD_FIELDS + ']{0,30}';
+const JOB_PARAMETERS = ',property[parameterDefinitions[' + PARAMETER_FIELDS + ']],'
   + 'actions[parameterDefinitions[' + PARAMETER_FIELDS + ']]';
+const OVERVIEW_FIELDS = ITEM_FIELDS + ',inQueue,builds[' + BUILD_FIELDS + ']{0,10}';
 const REQUEST_TIMEOUT = 12_000;
 
 export class JenkinsError extends Error {
@@ -92,6 +95,16 @@ function isContainer(item) {
   return Array.isArray(item.jobs) || /(?:Folder|MultiBranchProject)$/.test(String(item._class ?? ''));
 }
 
+function selectedServices(actions) {
+  const parameters = Array.isArray(actions) ? actions.flatMap(action => action?.parameters ?? []) : [];
+  const selection = parameters.find(parameter => parameter?.name === 'SERVICE');
+  const value = selection?.value;
+  const services = typeof value === 'string' ? value.replace(/^"|"$/g, '').split(',') : value;
+  return Array.isArray(services)
+    ? services.flatMap(service => typeof service === 'string' && service.trim() ? [service.trim().slice(0, 128)] : []).slice(0, 64)
+    : [];
+}
+
 function summarizeBuild(build) {
   positiveInteger(build?.number, '构建号');
   const running = build.building === true;
@@ -105,12 +118,20 @@ function summarizeBuild(build) {
     timestamp: Number.isFinite(build.timestamp) ? build.timestamp : null,
     duration: Number.isFinite(build.duration) ? build.duration : null,
     estimatedDuration: Number.isFinite(build.estimatedDuration) && build.estimatedDuration >= 0 ? build.estimatedDuration : null,
+    services: selectedServices(build.actions),
   };
 }
 
-function parameterDefinitions(job) {
+function definitionsOf(job) {
   const fields = [...(Array.isArray(job.property) ? job.property : []), ...(Array.isArray(job.actions) ? job.actions : [])];
-  const definitions = fields.flatMap(field => Array.isArray(field?.parameterDefinitions) ? field.parameterDefinitions : []);
+  return fields.flatMap(field => Array.isArray(field?.parameterDefinitions) ? field.parameterDefinitions : []);
+}
+
+function isCheckbox(definition) {
+  return definition?._class === extendedChoiceClass && definition.type === 'PT_CHECKBOX';
+}
+
+function parameterDefinitions(definitions, checkboxes) {
   const parameters = new Map();
   const unsupported = new Set();
   for (const definition of definitions) {
@@ -125,11 +146,22 @@ function parameterDefinitions(job) {
       parameters.set(name, { name, type: 'boolean', description, defaultValue: value === true || value === 'true' });
     } else if (type === 'ChoiceParameterDefinition' && Array.isArray(definition.choices) && definition.choices.length > 0 && definition.choices.every(choice => typeof choice === 'string')) {
       parameters.set(name, { name, type: 'choice', description, choices: definition.choices, defaultValue: definition.choices.includes(value) ? value : definition.choices[0] });
+    } else if (isCheckbox(definition) && checkboxes.has(name)) {
+      parameters.set(name, { name, type: 'checkboxes', description, ...checkboxes.get(name) });
     } else {
       unsupported.add(name);
     }
   }
   return { parameters: [...parameters.values()], unsupported: [...unsupported] };
+}
+
+function summarizeQueueItem(item) {
+  return {
+    id: positiveInteger(item.id, '队列号'),
+    reason: typeof item.why === 'string' ? item.why : '',
+    queuedAt: Number.isFinite(item.inQueueSince) ? item.inQueueSince : null,
+    services: selectedServices(item.actions),
+  };
 }
 
 export function validateParameters(job, input = {}) {
@@ -143,6 +175,13 @@ export function validateParameters(job, input = {}) {
     const value = Object.hasOwn(input, parameter.name) ? input[parameter.name] : parameter.defaultValue;
     if (parameter.type === 'boolean' && typeof value === 'boolean') return [parameter.name, value];
     if (parameter.type === 'choice' && parameter.choices.includes(value)) return [parameter.name, value];
+    if (parameter.type === 'checkboxes') {
+      if (!Array.isArray(value) || value.length === 0) throw invalid('请为 ' + parameter.name + ' 至少选择一项');
+      const selected = new Set(value);
+      const canonical = parameter.choices.filter(choice => selected.has(choice));
+      if (canonical.length !== value.length) throw invalid('请选择 Jenkins 提供的选项：' + parameter.name);
+      return [parameter.name, canonical];
+    }
     if ((parameter.type === 'string' || parameter.type === 'text') && typeof value === 'string' && value.length <= 12_000) {
       return [parameter.name, value];
     }
@@ -204,9 +243,13 @@ export class JenkinsClient {
     }
   }
 
-  async verifyConnection() {
+  async verifyIdentity() {
     const identity = await this.json('whoAmI/api/json', 'authenticated,name');
     if (identity.authenticated !== true) throw new JenkinsError('login-required', 'Jenkins 未接受这组登录信息');
+  }
+
+  async verifyConnection() {
+    await this.verifyIdentity();
     await this.json('api/json', 'jobs[name]{0,1}');
   }
 
@@ -227,43 +270,99 @@ export class JenkinsClient {
     };
   }
 
-  async list({ view = '', folder = '', query = '' } = {}) {
+  async list({ view = '', folder = '', query = '' } = {}, overview = false) {
     const scope = folder ? this.jobURL(folder) : view ? this.resolve('view/' + pathPart(view) + '/') : this.base;
-    const data = await this.json(new URL('api/json', scope), 'jobs[' + ITEM_FIELDS + '],views[name]');
+    const fields = overview ? OVERVIEW_FIELDS : ITEM_FIELDS;
+    const data = await this.json(new URL('api/json', scope), 'jobs[' + fields + '],views[name]');
+    const checkedAt = Date.now();
     const text = String(query).trim().toLowerCase();
-    const jobs = (Array.isArray(data.jobs) ? data.jobs : []).map(item => this.item(item, folder))
+    const jobs = (Array.isArray(data.jobs) ? data.jobs : []).map(item => ({
+      ...this.item(item, folder),
+      ...(overview ? {
+        inQueue: item.inQueue === true,
+        builds: (Array.isArray(item.builds) ? item.builds : []).slice(0, 10).map(summarizeBuild),
+      } : {}),
+    }))
       .filter(item => !text || (item.fullName + ' ' + item.name).toLowerCase().includes(text));
     return {
       jobs,
       views: (Array.isArray(data.views) ? data.views : []).flatMap(view => typeof view?.name === 'string' ? [view.name] : []),
+      checkedAt,
     };
   }
 
-  async job(fullName) {
-    const data = await this.json(new URL('api/json', this.jobURL(fullName)), JOB_FIELDS);
+  async overview(args) {
+    const [listing, queued] = await Promise.all([
+      this.list(args, true),
+      this.queueItems().catch(() => {
+        this.signal?.throwIfAborted();
+        return null;
+      }),
+    ]);
+    const byJob = new Map();
+    for (const item of queued ?? []) {
+      const path = this.taskPath(item?.task);
+      if (!path || !Number.isSafeInteger(item.id) || item.id < 1) continue;
+      if (!byJob.has(path)) byJob.set(path, []);
+      byJob.get(path).push(summarizeQueueItem(item));
+    }
+    return {
+      ...listing,
+      jobs: listing.jobs.map(job => {
+        const built = new Set(job.builds.map(build => build.queueId));
+        const queue = (byJob.get(new URL(job.url).pathname) ?? []).filter(item => !built.has(item.id));
+        return { ...job, queue };
+      }),
+      queueAvailable: queued !== null,
+    };
+  }
+
+  async checkboxConfig(fullName) {
+    const response = await this.request(new URL('config.xml', this.jobURL(fullName)), { headers: { accept: 'application/xml, text/xml' } });
+    if (!response.ok || !/\bxml\b/i.test(response.headers.get('content-type') ?? '')) {
+      await response.body?.cancel();
+      return new Map();
+    }
+    const { text, truncated } = await readText(response, 2 * 1024 * 1024);
+    return truncated ? new Map() : staticCheckboxChoices(text, this.signal);
+  }
+
+  async job(fullName, { includeParameters = true } = {}) {
+    const fields = includeParameters ? JOB_FIELDS + JOB_PARAMETERS : JOB_FIELDS;
+    const data = await this.json(new URL('api/json', this.jobURL(fullName)), fields);
+    const checkedAt = Date.now();
     const item = this.item({ ...data, fullName: data.fullName ?? fullName });
     if (item.fullName !== fullName) throw new JenkinsError('mismatched-job', 'Jenkins 返回了不同的任务');
+    const definitions = includeParameters ? definitionsOf(data) : [];
+    const checkboxes = definitions.some(isCheckbox) ? await this.checkboxConfig(fullName).catch(() => {
+      this.signal?.throwIfAborted();
+      return new Map();
+    }) : new Map();
     return {
       ...item,
-      ...parameterDefinitions(data),
+      ...parameterDefinitions(definitions, checkboxes),
       builds: (Array.isArray(data.builds) ? data.builds : []).slice(0, 30).map(summarizeBuild),
+      checkedAt,
     };
+  }
+
+  async queueItems() {
+    const data = await this.json('queue/api/json', 'items[id,why,inQueueSince,task[url],' + SERVICE_FIELDS + ']');
+    return Array.isArray(data.items) ? data.items : [];
   }
 
   async queue(fullName) {
     const expected = this.jobURL(fullName).pathname;
-    const data = await this.json('queue/api/json', 'items[id,why,inQueueSince,task[url]]');
-    return (Array.isArray(data.items) ? data.items : []).filter(item => this.isTask(item?.task, expected))
-      .map(item => ({
-        id: positiveInteger(item.id, '队列号'),
-        reason: typeof item.why === 'string' ? item.why : '',
-        queuedAt: Number.isFinite(item.inQueueSince) ? item.inQueueSince : null,
-      }));
+    return (await this.queueItems()).filter(item => this.taskPath(item?.task) === expected).map(summarizeQueueItem);
+  }
+
+  taskPath(task) {
+    if (typeof task?.url !== 'string') return null;
+    try { return this.resolve(task.url).pathname.replace(/\/?$/, '/'); } catch { return null; }
   }
 
   isTask(task, pathname) {
-    if (typeof task?.url !== 'string') return false;
-    try { return this.resolve(task.url).pathname.replace(/\/?$/, '/') === pathname; } catch { return false; }
+    return this.taskPath(task) === pathname;
   }
 
   async status(job, { buildNumber, queueId } = {}) {
@@ -273,7 +372,7 @@ export class JenkinsClient {
       positiveInteger(queueId, '队列号');
       let queued;
       try {
-        queued = await this.json('queue/item/' + queueId + '/api/json', 'id,why,cancelled,task[url],executable[number,url]');
+        queued = await this.json('queue/item/' + queueId + '/api/json', 'id,why,cancelled,task[url],executable[number,url],' + SERVICE_FIELDS);
       } catch (error) {
         if (error.code !== 'not-found') throw error;
         const match = job.builds.find(build => build.queueId === queueId);
@@ -286,7 +385,7 @@ export class JenkinsClient {
         }
         if (queued.cancelled === true) return { state: 'cancelled', queueId };
         if (queued.executable?.number == null) {
-          return { state: 'queued', queueId, reason: typeof queued.why === 'string' ? queued.why : '' };
+          return { state: 'queued', queueId, services: selectedServices(queued.actions), reason: typeof queued.why === 'string' ? queued.why : '' };
         }
         buildNumber = positiveInteger(queued.executable.number, '构建号');
         if (queued.executable.url && this.resolve(queued.executable.url).pathname.replace(/\/?$/, '/') !== jobURL.pathname + buildNumber + '/') {
@@ -381,8 +480,11 @@ export class JenkinsClient {
 
   async start(job, parameters, ensureCurrent) {
     const args = validateParameters(job, parameters);
-    const fields = Object.entries(args);
-    const url = new URL(fields.length > 0 ? 'buildWithParameters' : 'build', this.jobURL(job.fullName));
+    const body = new URLSearchParams();
+    for (const [name, value] of Object.entries(args)) {
+      for (const item of Array.isArray(value) ? value : [value]) body.append(name, String(item));
+    }
+    const url = new URL(body.size > 0 ? 'buildWithParameters' : 'build', this.jobURL(job.fullName));
     const headers = await this.crumbHeaders();
     this.signal?.throwIfAborted();
     ensureCurrent();
@@ -390,7 +492,7 @@ export class JenkinsClient {
     try {
       response = await this.request(url, {
         method: 'POST', headers,
-        body: fields.length > 0 ? new URLSearchParams(fields.map(([name, value]) => [name, String(value)])) : undefined,
+        body: body.size > 0 ? body : undefined,
       });
     } catch {
       return { state: 'uncertain' };

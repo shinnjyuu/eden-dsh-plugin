@@ -111,7 +111,8 @@ function describeError(error) {
 
 /** Host half: proxy routes for the browser panel plus read-only agent tools. */
 function apply(ctx, config) {
-  const client = new ZenTaoClient();
+  let client = new ZenTaoClient();
+  let allowWrites = Boolean(config.allowWrites);
 
   /** Push the resolved config snapshot into the client. */
   const snapshot = {
@@ -128,8 +129,26 @@ function apply(ctx, config) {
     configured: client.configured,
     baseURL: client.displayBase,
     account: client.credentials?.account ?? null,
-    allowWrites: Boolean(config.allowWrites),
+    allowWrites,
   });
+
+  async function checkConnection(signal) {
+    const connection = connectionStatus();
+    if (!connection.configured) return { status: 'unconfigured', connection };
+    const checked = client;
+    try {
+      const products = await checked.products(signal);
+      if (checked !== client) return { status: 'error', message: '禅道连接已更改，请重试。' };
+      return { status: 'ready', connection, products };
+    } catch (error) {
+      if (error.status === 401) return { status: 'needs-auth', connection, message: '禅道登录信息无效，请重新登录。' };
+      let message = describeError(error);
+      if (error.status === 403) message = '当前禅道账号没有读取产品的权限。';
+      if (error.name === 'TimeoutError' || error.cause?.name === 'TimeoutError') message = '连接禅道超时，请重试。';
+      if (error.cause?.code && error instanceof TypeError) message = '无法连接禅道，请检查服务器地址和网络。';
+      return { status: 'error', connection, message };
+    }
+  }
 
   /** Sliding-window per-process rate limit for agent tool calls. */
   const callTimes = [];
@@ -142,23 +161,27 @@ function apply(ctx, config) {
   }
 
   /** One proxy action resolved against the ZenTao client. */
-  async function runAction(action, args) {
+  async function runAction(action, args, signal) {
     switch (action) {
       case 'connection':
         return { ok: true, connection: connectionStatus() };
+      case 'checkConnection':
+        return { ok: true, state: await checkConnection(signal) };
       case 'saveConnection': {
         const candidate = { baseURL: String(args.baseURL ?? ''), account: String(args.account ?? ''), password: String(args.password ?? '') };
-        // Prove the candidate credentials on a scratch client first; only then
-        // commit them (and optionally persist) so a failed save never poisons
-        // the working connection.
+        if (!candidate.password && candidate.baseURL === client.displayBase && candidate.account === client.credentials?.account) {
+          candidate.password = client.credentials.password;
+        }
+        // Validate the candidate with the data that opens the panel before persisting it.
         const probe = new ZenTaoClient();
+        let products;
         try {
           probe.configure(candidate);
-          await probe.token();
+          products = await probe.products(signal);
+          signal?.throwIfAborted();
         } catch (error) {
           return { ok: false, code: 'login-failed', message: describeError(error) };
         }
-        client.configure(candidate);
         // Persist the new connection through the host config editor when available.
         // `inherited` holds values from lower layers; keep them where the form left a field blank.
         const editor = ctx.configEditor;
@@ -173,14 +196,16 @@ function apply(ctx, config) {
               return next;
             });
           } catch (error) {
-            return { ok: false, code: 'save-failed', message: `连接已生效但配置保存失败：${describeError(error)}` };
+            return { ok: false, code: 'save-failed', message: `连接配置保存失败：${describeError(error)}` };
           }
         }
-        return { ok: true, connection: { ...connectionStatus(), allowWrites: Boolean(args.allowWrites) } };
+        client = probe;
+        allowWrites = Boolean(args.allowWrites);
+        return { ok: true, connection: connectionStatus(), products };
       }
       case 'users': {
         if (!client.configured) return { ok: false, code: 'not-configured', message: '尚未配置禅道连接' };
-        return { ok: true, users: await client.users() };
+        return { ok: true, users: await client.users(signal) };
       }
       case 'products':
         return { ok: true, products: await client.products() };
@@ -198,7 +223,7 @@ function apply(ctx, config) {
       case 'bug': {
         const bugId = Number(args.bugId);
         if (!Number.isInteger(bugId) || bugId <= 0) return { ok: false, code: 'bad-request', message: 'bugId 必须是正整数' };
-        const detail = await client.bug(bugId);
+        const detail = await client.bug(bugId, { includeHistory: true, signal });
         return { ok: true, ...detail };
       }
       case 'productStories': {
@@ -215,7 +240,7 @@ function apply(ctx, config) {
       case 'story': {
         const storyId = Number(args.storyId);
         if (!Number.isInteger(storyId) || storyId <= 0) return { ok: false, code: 'bad-request', message: 'storyId 必须是正整数' };
-        const detail = await client.story(storyId);
+        const detail = await client.story(storyId, { includeHistory: true, signal });
         return { ok: true, ...detail };
       }
       case 'fileMeta': {
@@ -226,7 +251,7 @@ function apply(ctx, config) {
       // --- Write operations (guarded by the allowWrites switch) ---
       case 'write': {
         if (!client.configured) return { ok: false, code: 'not-configured', message: '尚未配置禅道连接' };
-        if (!config.allowWrites) return { ok: false, code: 'writes-disabled', message: '写操作未启用：请在连接设置中开启「允许写操作」后保存' };
+        if (!allowWrites) return { ok: false, code: 'writes-disabled', message: '写操作未启用：请在连接设置中开启「允许写操作」后保存' };
         const kind = args.kind === 'story' ? 'story' : args.kind === 'bug' ? 'bug' : null;
         const recordId = Number(args.id);
         if (!kind || !Number.isInteger(recordId) || recordId <= 0) return { ok: false, code: 'bad-request', message: 'kind 必须是 bug 或 story，id 必须是正整数' };
@@ -322,10 +347,13 @@ function apply(ctx, config) {
         sendJson(res, 400, { ok: false, code: 'bad-request', message: '请求体必须是 { action, args? } JSON' });
         return;
       }
+      const controller = new AbortController();
+      res.once?.('close', () => { if (!res.writableFinished) controller.abort(); });
       try {
-        sendJson(res, 200, await runAction(parsed.action, parsed.args));
+        const response = await runAction(parsed.action, parsed.args, controller.signal);
+        if (!res.destroyed) sendJson(res, 200, response);
       } catch (error) {
-        sendJson(res, 502, { ok: false, code: 'upstream-failed', message: describeError(error) });
+        if (!res.destroyed) sendJson(res, 502, { ok: false, code: 'upstream-failed', message: describeError(error) });
       }
     },
   }), 'zentao-panel: POST /zentao-api');

@@ -2,7 +2,9 @@ window.__ModuleLoader__.load({
   id: '@local/zentao-panel',
   factory(require) {
     const React = require('react');
-    const { ImageLightbox } = require('@deepseek-ai/dsh-client-ui-primitives/client');
+    const primitives = require('@deepseek-ai/dsh-client-ui-primitives/client');
+    const { Button, ImageLightbox, Switch } = primitives;
+    // @eden-panel-ui
     const h = React.createElement;
 
     const NS = 'zentao.panel';
@@ -39,6 +41,7 @@ window.__ModuleLoader__.load({
     })();
 
     const zh = {
+      ...panel.words.zh,
       'panel.label': '禅道',
       'title': '禅道',
       'subtitle': '浏览禅道产品、Bug 与研发需求',
@@ -74,9 +77,6 @@ window.__ModuleLoader__.load({
       'card.product': '产品',
       'card.files': '{count} 个附件',
       'card.empty': '没有可展示的结构化结果',
-      'detail.sendToChat': '发送到对话',
-      'detail.sendToChatHint': '已复制命令，粘贴到对话输入框回车即可',
-      'detail.sendToChatFailed': '复制失败，请手动输入 /zentao 命令',
       'refresh': '刷新',
       'refreshing': '刷新中…',
       'list.label': '列表',
@@ -92,17 +92,16 @@ window.__ModuleLoader__.load({
       'detail.loading': '正在加载详情…',
       'detail.error': '加载失败：{message}',
       // connection settings
-      'settings.title': '连接设置',
-      'settings.open': '连接',
+      'settings.title': '连接禅道',
+      'settings.close': '关闭',
       'settings.baseURL': '服务器地址',
       'settings.baseURL.hint': '例如 https://zentao.example.com/zentao',
       'settings.account': '账号',
       'settings.password': '密码',
+      'settings.keepPassword': '留空保持现有密码',
       'settings.allowWrites': '允许写操作（指派/解决/关闭/激活/备注）',
       'settings.save': '保存并登录',
       'settings.saving': '正在验证…',
-      'settings.connected': '已连接：{account}@{baseURL}',
-      'settings.notConfigured': '未配置连接',
       'settings.saved': '连接成功',
       'settings.cancel': '取消',
       'settings.writesOn': '写操作已开启',
@@ -140,6 +139,26 @@ window.__ModuleLoader__.load({
       'actions.successComment': '备注已提交',
       'actions.writesDisabled': '写操作未开启，请在「连接」设置中开启',
       'actions.failed': '操作失败：{message}',
+      'history.title': '历史记录',
+      'history.jump': '查看历史',
+      'history.empty': '暂无历史记录。',
+      'history.unavailable': '当前禅道接口未返回历史记录。',
+      'history.more': '查看后续记录（{count}）',
+      'history.changes': '字段变更',
+      'history.unknownActor': '未知用户',
+      'history.action.opened': '创建',
+      'history.action.assigned': '指派',
+      'history.action.assignedTo': '指派给 {name}',
+      'history.action.confirmed': '确认',
+      'history.action.resolved': '解决',
+      'history.action.closed': '关闭',
+      'history.action.activated': '激活',
+      'history.action.edited': '编辑',
+      'history.action.commented': '添加备注',
+      'history.action.changed': '变更',
+      'history.action.reviewed': '评审',
+      'history.action.unknown': '更新工单',
+      'field.title': '标题',
       'field.status': '状态',
       'field.stage': '阶段',
       'field.severity': '严重程度',
@@ -188,6 +207,7 @@ window.__ModuleLoader__.load({
     };
 
     const en = {
+      ...panel.words.en,
       'panel.label': 'ZenTao',
       'title': 'ZenTao',
       'subtitle': 'Browse ZenTao products, bugs, and stories',
@@ -223,9 +243,6 @@ window.__ModuleLoader__.load({
       'card.product': 'Product',
       'card.files': '{count} files',
       'card.empty': 'No structured result to show',
-      'detail.sendToChat': 'Send to chat',
-      'detail.sendToChatHint': 'Command copied — paste it in the composer and press Enter',
-      'detail.sendToChatFailed': 'Copy failed — type the /zentao command manually',
       'refresh': 'Refresh',
       'refreshing': 'Refreshing…',
       'list.label': 'List',
@@ -240,17 +257,16 @@ window.__ModuleLoader__.load({
       'detail.empty.body': 'Pick one from the list, or refresh to load the latest data.',
       'detail.loading': 'Loading detail…',
       'detail.error': 'Failed to load: {message}',
-      'settings.title': 'Connection',
-      'settings.open': 'Connect',
+      'settings.title': 'Connect to ZenTao',
+      'settings.close': 'Close',
       'settings.baseURL': 'Server URL',
       'settings.baseURL.hint': 'e.g. https://zentao.example.com/zentao',
       'settings.account': 'Account',
       'settings.password': 'Password',
+      'settings.keepPassword': 'Leave blank to keep the saved password',
       'settings.allowWrites': 'Allow write actions (assign/resolve/close/activate/comment)',
       'settings.save': 'Save & sign in',
       'settings.saving': 'Verifying…',
-      'settings.connected': 'Connected: {account}@{baseURL}',
-      'settings.notConfigured': 'Not configured',
       'settings.saved': 'Connected',
       'settings.cancel': 'Cancel',
       'settings.writesOn': 'Writes enabled',
@@ -287,6 +303,26 @@ window.__ModuleLoader__.load({
       'actions.successComment': 'Comment submitted',
       'actions.writesDisabled': 'Writes are disabled — enable them in the Connect dialog',
       'actions.failed': 'Failed: {message}',
+      'history.title': 'History',
+      'history.jump': 'View history',
+      'history.empty': 'No history yet.',
+      'history.unavailable': 'This ZenTao API did not return history.',
+      'history.more': 'Show later entries ({count})',
+      'history.changes': 'Field changes',
+      'history.unknownActor': 'Unknown user',
+      'history.action.opened': 'Created',
+      'history.action.assigned': 'Assigned',
+      'history.action.assignedTo': 'Assigned to {name}',
+      'history.action.confirmed': 'Confirmed',
+      'history.action.resolved': 'Resolved',
+      'history.action.closed': 'Closed',
+      'history.action.activated': 'Reactivated',
+      'history.action.edited': 'Edited',
+      'history.action.commented': 'Added a comment',
+      'history.action.changed': 'Changed',
+      'history.action.reviewed': 'Reviewed',
+      'history.action.unknown': 'Updated the record',
+      'field.title': 'Title',
       'field.status': 'Status',
       'field.stage': 'Stage',
       'field.severity': 'Severity',
@@ -335,11 +371,12 @@ window.__ModuleLoader__.load({
     };
 
     /** One JSON call through the Host proxy route. */
-    async function api(action, args) {
+    async function api(action, args, signal) {
       const response = await fetch(API_URL, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action, args: args ?? {} }),
+        signal,
       });
       const contentType = response.headers.get('content-type') ?? '';
       if (!contentType.includes('json')) throw new Error(`代理返回了非 JSON 响应（HTTP ${response.status}）`);
@@ -466,21 +503,6 @@ window.__ModuleLoader__.load({
       return h(Chip, { tone }, `${label} ${value}`);
     }
 
-    function ZenTaoIcon({ size }) {
-      return h('svg', {
-        viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true,
-        fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round',
-        style: { display: 'block' },
-      },
-        h('circle', { cx: 12, cy: 13.6, r: 5.3 }),
-        h('path', { d: 'M9.4 8.6a2.7 2.7 0 1 1 5.2 0' }),
-        h('path', { d: 'M10.7 6.2 9.5 4.1M13.3 6.2l1.2-2.1' }),
-        h('path', { d: 'M12 8.3v10.6' }),
-        h('path', { d: 'M6.7 11.4 4.2 10.2M6.6 14.6H3.8M7 17.3l-2.2 1.8' }),
-        h('path', { d: 'M17.3 11.4l2.5-1.2M17.4 14.6h2.8M17 17.3l2.2 1.8' }),
-      );
-    }
-
     /** One record row in the list pane. */
     function RecordRow({ t, entity, record, selected, onSelect }) {
       const chips = entity === 'stories'
@@ -505,58 +527,34 @@ window.__ModuleLoader__.load({
     }
 
     /** Connection settings dialog: server URL, account, password, write switch. */
-    function ConnectionDialog({ t, status, onClose, onSaved }) {
+    function ConnectionDialog({ t, status, needsAuth, message, onClose, onSaved }) {
       const [baseURL, setBaseURL] = React.useState(status?.baseURL ?? '');
       const [account, setAccount] = React.useState(status?.account ?? '');
       const [password, setPassword] = React.useState('');
       const [allowWrites, setAllowWrites] = React.useState(status?.allowWrites ?? false);
-      const [busy, setBusy] = React.useState(false);
-      const [error, setError] = React.useState(null);
-      React.useEffect(() => {
-        setBaseURL(status?.baseURL ?? '');
-        setAccount(status?.account ?? '');
-        setPassword('');
-        setAllowWrites(status?.allowWrites ?? false);
-        setError(null);
-      }, [status]);
-
-      const save = () => {
-        setBusy(true);
-        setError(null);
-        api('saveConnection', { baseURL, account, password: password || undefined, allowWrites })
-          .then((payload) => {
-            setBusy(false);
-            onSaved(payload.connection);
-          }, (err) => {
-            setBusy(false);
-            setError(err);
-          });
-      };
-
-      return h('div', { className: 'zentao-dialog-backdrop', onClick: onClose },
-        h('div', { className: 'zentao-dialog', role: 'dialog', 'aria-label': t('settings.title'), onClick: (e) => e.stopPropagation() },
-          h('h2', { className: 'zentao-dialog-title' }, t('settings.title')),
-          h('label', { className: 'zentao-field' },
-            h('span', { className: 'zentao-field-label' }, t('settings.baseURL')),
-            h('input', { type: 'text', className: 'zentao-input', value: baseURL, placeholder: t('settings.baseURL.hint'), onChange: (e) => setBaseURL(e.target.value) })),
-          h('label', { className: 'zentao-field' },
-            h('span', { className: 'zentao-field-label' }, t('settings.account')),
-            h('input', { type: 'text', className: 'zentao-input', value: account, autoComplete: 'off', onChange: (e) => setAccount(e.target.value) })),
-          h('label', { className: 'zentao-field' },
-            h('span', { className: 'zentao-field-label' }, t('settings.password')),
-            h('input', { type: 'password', className: 'zentao-input', value: password, autoComplete: 'new-password', placeholder: status?.configured ? '••••••（留空保持不变）' : '', onChange: (e) => setPassword(e.target.value) })),
-          h('label', { className: 'zentao-check' },
-            h('input', { type: 'checkbox', checked: allowWrites, onChange: (e) => setAllowWrites(e.target.checked) }),
-            h('span', null, t('settings.allowWrites'))),
-          error !== null
-            ? h('div', { className: 'zentao-dialog-error', role: 'alert' }, error.message ?? String(error))
-            : null,
-          h('div', { className: 'zentao-dialog-actions' },
-            h('button', { type: 'button', className: 'zentao-button', onClick: onClose, disabled: busy }, t('settings.cancel')),
-            h('button', { type: 'button', className: 'zentao-button zentao-button-primary', onClick: save, disabled: busy || !baseURL.trim() || !account.trim() || (!status?.configured && !password) },
-              busy ? t('settings.saving') : t('settings.save'))),
-        ),
-      );
+      const requiresPassword = needsAuth || !status?.configured || baseURL !== status.baseURL || account !== status.account;
+      return h(panel.ConnectionForm, {
+        title: t('settings.title'), closeLabel: t('settings.close'), cancelLabel: t('settings.cancel'),
+        saveLabel: t('settings.save'), savingLabel: t('settings.saving'), onClose, onSaved, message,
+        disabled: !baseURL.trim() || !account.trim() || (requiresPassword && !password),
+        onSave: signal => api('saveConnection', { baseURL, account, password: password || undefined, allowWrites }, signal),
+      }, busy => h(React.Fragment, null,
+        h('label', null, h('span', null, t('settings.baseURL')), h(panel.Field, {
+          name: 'baseURL', required: true, disabled: busy, value: baseURL, placeholder: t('settings.baseURL.hint'),
+          onChange: event => setBaseURL(event.target.value), 'data-modal-autofocus': '',
+        })),
+        h('label', null, h('span', null, t('settings.account')), h(panel.Field, {
+          name: 'account', required: true, disabled: busy, value: account, autoComplete: 'off',
+          onChange: event => setAccount(event.target.value),
+        })),
+        h('label', null, h('span', null, t('settings.password')), h(panel.Field, {
+          name: 'password', type: 'password', required: requiresPassword, disabled: busy, value: password,
+          placeholder: requiresPassword ? '' : t('settings.keepPassword'), autoComplete: 'new-password',
+          onChange: event => setPassword(event.target.value),
+        })),
+        h('div', { className: 'eden-service-form-switch' },
+          h('span', null, t('settings.allowWrites')),
+          h(Switch, { label: t('settings.allowWrites'), checked: allowWrites, disabled: busy, onChange: setAllowWrites }))));
     }
 
     /** One write action's inline form inside the detail pane. */
@@ -594,30 +592,30 @@ window.__ModuleLoader__.load({
         op === 'assign' || op === 'activate'
           ? h('label', { className: 'zentao-field' },
               h('span', { className: 'zentao-field-label' }, t('actions.assignedTo')),
-              h('select', { className: 'zentao-select', value: assignedTo, ...inputProps, onChange: (e) => setAssignedTo(e.target.value) },
+              h(panel.Field, { as: 'select', value: assignedTo, ...inputProps, onChange: (e) => setAssignedTo(e.target.value) },
                 h('option', { value: '' }, '—'),
                 (users ?? []).map((user) => h('option', { key: user.account, value: user.account }, `${user.realname} (${user.account})`))))
           : null,
         op === 'resolve' && entity !== 'stories'
           ? h('label', { className: 'zentao-field' },
               h('span', { className: 'zentao-field-label' }, t('actions.resolution')),
-              h('select', { className: 'zentao-select', value: resolution, ...inputProps, onChange: (e) => setResolution(e.target.value) },
+              h(panel.Field, { as: 'select', value: resolution, ...inputProps, onChange: (e) => setResolution(e.target.value) },
                 ['fixed', 'notrepro', 'duplicate', 'bydesign', 'postponed', 'willnotfix', 'wontfix'].map((value) => h('option', { key: value, value }, t(`actions.resolution.${value}`)))))
           : null,
         op === 'resolve' && entity !== 'stories' && resolution === 'duplicate'
           ? h('label', { className: 'zentao-field' },
               h('span', { className: 'zentao-field-label' }, t('actions.duplicateBug')),
-              h('input', { type: 'number', min: 1, className: 'zentao-input', value: duplicateBug, ...inputProps, onChange: (e) => setDuplicateBug(e.target.value) }))
+              h(panel.Field, { type: 'number', min: 1, value: duplicateBug, ...inputProps, onChange: (e) => setDuplicateBug(e.target.value) }))
           : null,
         op === 'close' && entity === 'stories'
           ? h('label', { className: 'zentao-field' },
               h('span', { className: 'zentao-field-label' }, t('actions.closedReason')),
-              h('select', { className: 'zentao-select', value: closedReason, ...inputProps, onChange: (e) => setClosedReason(e.target.value) },
+              h(panel.Field, { as: 'select', value: closedReason, ...inputProps, onChange: (e) => setClosedReason(e.target.value) },
                 ['done', 'duplicate', 'postponed', 'willnotdo', 'cancel', 'bydesign'].map((value) => h('option', { key: value, value }, t(`actions.closedReason.${value}`)))))
           : null,
         h('label', { className: 'zentao-field' },
           h('span', { className: 'zentao-field-label' }, commentRequired ? t('actions.commentRequired') : t('actions.commentPlaceholder')),
-          h('textarea', { className: 'zentao-textarea', rows: 3, value: comment, ...inputProps, onChange: (e) => setComment(e.target.value) })),
+          h(panel.Field, { as: 'textarea', rows: 3, value: comment, ...inputProps, onChange: (e) => setComment(e.target.value) })),
         h('div', { className: 'zentao-action-buttons' },
           h('button', { type: 'button', className: 'zentao-button', disabled: busy, onClick: onDone }, t('actions.cancel')),
           h('button', { type: 'button', className: 'zentao-button zentao-button-primary', disabled: busy || (commentRequired && !comment.trim()), onClick: execute },
@@ -724,28 +722,96 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const HISTORY_PAGE_SIZE = 8;
+
+    function RecordHistory({ t, history, baseURL, names, headingRef }) {
+      const [limit, setLimit] = React.useState(HISTORY_PAGE_SIZE);
+      const title = t('history.title');
+      const person = account => names?.get(account) || account;
+      const valueLabel = (field, value) => {
+        if (!value) return '—';
+        if (field === 'assignedTo') return person(value);
+        const key = field === 'status' || field === 'stage' ? `meta.${field}.${value}` : `actions.${field}.${value}`;
+        return Object.hasOwn(zh, key) ? t(key) : value;
+      };
+      return h('section', { className: 'zentao-section zentao-history', 'aria-label': title },
+        h('h3', { className: 'zentao-history-title', tabIndex: -1, ref: headingRef }, title),
+        !history?.length ? h('p', { className: 'zentao-history-empty' }, t(history ? 'history.empty' : 'history.unavailable'))
+          : h('ol', { className: 'zentao-history-list' }, history.slice(0, limit).map(entry => {
+              const actionKey = `history.action.${entry.action}`;
+              const action = entry.assignee
+                ? t('history.action.assignedTo', { name: person(entry.assignee) })
+                : t(Object.hasOwn(zh, actionKey) ? actionKey : 'history.action.unknown');
+              return h('li', { className: 'zentao-history-item', key: entry.id },
+                h('div', { className: 'zentao-history-entry' },
+                  h('strong', null, person(entry.actor) || t('history.unknownActor')),
+                  h('span', { className: 'zentao-history-action' }, action),
+                  entry.date ? h('time', { dateTime: entry.date.replace(' ', 'T') }, formatDateTime(entry.date)) : null,
+                ),
+                entry.comment ? h('div', { className: 'zentao-history-comment' },
+                  h(RichText, { t, html: entry.comment, baseURL })) : null,
+                entry.changes.length ? h('details', { className: 'zentao-history-changes' },
+                  h('summary', null, t('history.changes')),
+                  h('dl', null, entry.changes.map(({ field, before, after }, index) =>
+                    h('div', { key: index },
+                      h('dt', null, t(`field.${field}`)),
+                      h('dd', null, valueLabel(field, before), ' → ', valueLabel(field, after)),
+                    ),
+                  )),
+                ) : null,
+              );
+            })),
+        history?.length > limit ? h(Button, {
+          variant: 'outline', size: 'sm', className: 'zentao-history-more',
+          onClick: () => setLimit(value => value + HISTORY_PAGE_SIZE),
+        }, t('history.more', { count: Math.min(HISTORY_PAGE_SIZE, history.length - limit) })) : null,
+      );
+    }
+
     /** Right pane: one record's detail (bug or story) with write actions. */
-    function RecordDetail({ t, entity, recordId, baseURL, allowWrites, onLoad, onChanged }) {
+    function RecordDetail({ t, entity, recordId, baseURL, allowWrites, historyNames, detailRefresh, onChanged }) {
       const [state, setState] = React.useState({ status: 'loading', detail: null, error: null });
+      const pending = React.useRef(null);
+      const historyRef = React.useRef(null);
       const reload = React.useCallback(() => {
-        setState({ status: 'loading', detail: null, error: null });
-        api(entity === 'stories' ? 'story' : 'bug', entity === 'stories' ? { storyId: recordId } : { bugId: recordId }).then((payload) => {
-          setState({ status: 'ready', detail: payload, error: null });
-        }, (error) => {
-          setState({ status: 'error', detail: null, error });
+        pending.current?.abort();
+        const request = new AbortController();
+        pending.current = request;
+        setState(current => ({ ...current, status: current.detail ? 'ready' : 'loading', error: null }));
+        api(entity === 'stories' ? 'story' : 'bug',
+          entity === 'stories' ? { storyId: recordId } : { bugId: recordId }, request.signal).then(payload => {
+          if (!request.signal.aborted) setState({ status: 'ready', detail: payload, error: null });
+        }, error => {
+          if (!request.signal.aborted) {
+            setState(current => ({ ...current, status: current.detail ? 'ready' : 'error', error }));
+          }
         });
       }, [entity, recordId]);
-      React.useEffect(() => { reload(); }, [reload]);
+      React.useEffect(() => {
+        reload();
+        return () => pending.current?.abort();
+      }, [reload, detailRefresh]);
 
       if (state.status === 'error') {
         return h('div', { className: 'zentao-detail', role: 'status' },
           h('h2', { className: 'zentao-error-title' }, t('detail.error', { message: state.error?.message ?? 'unknown' })),
-          h('button', { type: 'button', className: 'zentao-button', onClick: onLoad }, t('list.retry')),
+          h('button', { type: 'button', className: 'zentao-button', onClick: reload }, t('list.retry')),
         );
       }
       if (state.status !== 'ready' || !state.detail) {
         return h('div', { className: 'zentao-detail', role: 'status' }, t('detail.loading'));
       }
+      const history = h(RecordHistory, { t, history: state.detail.history, baseURL, names: historyNames, headingRef: historyRef });
+      const showHistory = () => {
+        historyRef.current?.focus({ preventScroll: true });
+        historyRef.current?.scrollIntoView({ block: 'start' });
+      };
+      const headerActions = h('div', { className: 'zentao-detail-actions' },
+        h('button', { type: 'button', className: 'eden-service-action-button', onClick: showHistory }, t('history.jump')),
+        h(SendToChat, { t, entity, recordId }),
+      );
+      const refreshError = state.error ? h('div', { className: 'zentao-action-feedback zentao-action-feedback-err', role: 'status' },
+        t('detail.error', { message: state.error.message })) : null;
       if (entity === 'stories') {
         const { story, richFiles } = state.detail;
         const rows = [
@@ -763,8 +829,9 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'zentao-detail' },
           h('div', { className: 'zentao-detail-head' },
             h('h2', { className: 'zentao-detail-title' }, `#${story.id} ${story.title}`),
-            h(SendToChat, { t, entity, recordId: story.id }),
+            headerActions,
           ),
+          refreshError,
           h('div', { className: 'zentao-meta-grid' }, rows.map(([label, value]) => (
             h('div', { className: 'zentao-meta-row', key: label },
               h('span', { className: 'zentao-meta-label' }, label),
@@ -780,6 +847,7 @@ window.__ModuleLoader__.load({
             h(RichText, { t, html: story.verify, baseURL }),
           ) : null,
           h(ActionsBar, { t, entity, record: story, allowWrites, onChanged: () => { reload(); onChanged(); } }),
+          history,
           h(Attachments, { t, richFiles }),
         );
       }
@@ -796,8 +864,9 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'zentao-detail' },
         h('div', { className: 'zentao-detail-head' },
           h('h2', { className: 'zentao-detail-title' }, `#${bug.id} ${bug.title}`),
-          h(SendToChat, { t, entity, recordId: bug.id }),
+          headerActions,
         ),
+        refreshError,
         h('div', { className: 'zentao-meta-grid' }, rows.map(([label, value]) => (
           h('div', { className: 'zentao-meta-row', key: label },
             h('span', { className: 'zentao-meta-label' }, label),
@@ -809,16 +878,19 @@ window.__ModuleLoader__.load({
           h(RichText, { t, html: bug.steps, baseURL }),
         ) : null,
         h(ActionsBar, { t, entity, record: bug, allowWrites, onChanged: () => { reload(); onChanged(); } }),
+        history,
         h(Attachments, { t, richFiles }),
       );
     }
 
+    const probeConnection = signal => api('checkConnection', {}, signal).then(payload => payload.state);
+
     /** The global ZenTao page: connection, entity switch, filters, list, and detail. */
     function ZenTaoPage({ t }) {
-      const [connection, setConnection] = React.useState(null);
-      const [showSettings, setShowSettings] = React.useState(false);
-      const [products, setProducts] = React.useState(null);
-      const [productId, setProductId] = React.useState(null);
+      const manager = panel.useConnection(probeConnection);
+      const { state } = manager;
+      const { connection, products } = state;
+      const [productId, setProductId] = React.useState('all');
       const [entity, setEntity] = React.useState('bugs');
       const [browseType, setBrowseType] = React.useState('unresolved');
       const [search, setSearch] = React.useState('');
@@ -828,13 +900,29 @@ window.__ModuleLoader__.load({
       const [loading, setLoading] = React.useState(false);
       const [error, setError] = React.useState(null);
       const [selectedId, setSelectedId] = React.useState(null);
+      const [detailOpen, setDetailOpen] = React.useState(false);
+      const [detailRefresh, setDetailRefresh] = React.useState(0);
+      const [historyDirectory, setHistoryDirectory] = React.useState(null);
+      const recordsRequest = React.useRef(null);
 
-      const configured = connection?.configured === true;
-
-      const loadConnection = React.useCallback(() => {
-        api('connection').then((payload) => setConnection(payload.connection), () => setConnection(null));
-      }, []);
-      React.useEffect(() => { loadConnection(); }, [loadConnection]);
+      const configured = state.status === 'ready';
+      const showingDetail = selectedId !== null && detailOpen;
+      const directoryKey = configured ? JSON.stringify([connection?.baseURL, connection?.account]) : '';
+      const historyNames = directoryKey === historyDirectory?.key ? historyDirectory.names : undefined;
+      const loadHistoryNames = directoryKey !== '' && selectedId !== null && !historyNames;
+      React.useEffect(() => {
+        if (!loadHistoryNames) return;
+        const request = new AbortController();
+        function save(users) {
+          if (request.signal.aborted) return;
+          setHistoryDirectory({
+            key: directoryKey,
+            names: new Map((users ?? []).map(user => [user.account, user.realname])),
+          });
+        }
+        api('users', {}, request.signal).then(payload => save(payload.users), () => save([]));
+        return () => request.abort();
+      }, [directoryKey, loadHistoryNames]);
 
       // Reveal a record requested by a chat card (or waiting from before mount).
       // Products load asynchronously: setting productId before the product list
@@ -851,6 +939,7 @@ window.__ModuleLoader__.load({
           setBrowseType('all');
           setProductId(Number(target.product) > 0 ? Number(target.product) : 'all');
           setSelectedId(Number(target.id));
+          setDetailOpen(true);
           setFocusHint(target.id);
         };
         const pending = focusChannel.peek();
@@ -869,42 +958,42 @@ window.__ModuleLoader__.load({
         if (!records.some((record) => String(record.id) === String(focusHint))) setFocusHint(null);
       }, [focusHint, records, loading]);
 
-      const loadProducts = React.useCallback(() => {
-        if (!configured) return;
-        api('products').then((payload) => {
-          setProducts(payload.products);
-          setProductId((current) => current ?? 'all');
-        }, (err) => setError(err));
-      }, [configured]);
-      React.useEffect(() => { loadProducts(); }, [loadProducts]);
-
       const loadRecords = React.useCallback(() => {
-        if (!configured || productId === null) return;
+        if (!configured || !connection?.configured) return;
+        recordsRequest.current?.abort();
+        const request = new AbortController();
+        recordsRequest.current = request;
         setLoading(true);
         setError(null);
         const action = entity === 'stories' ? 'productStories' : 'productBugs';
         const browse = entity === 'stories'
           ? (browseType === 'all' ? 'all' : 'unclosed')
           : (browseType === 'all' ? 'all' : 'unresolved');
-        api(action, { productId, browseType: browse }).then((payload) => {
+        api(action, { productId, browseType: browse }, request.signal).then((payload) => {
+          if (request.signal.aborted) return;
           setRecords(entity === 'stories' ? payload.stories : payload.bugs);
           setTotal(payload.total);
           setLoading(false);
         }, (err) => {
+          if (request.signal.aborted) return;
           setError(err);
           setLoading(false);
         });
-      }, [configured, productId, entity, browseType]);
-      React.useEffect(() => { loadRecords(); }, [loadRecords]);
+      }, [configured, connection, productId, entity, browseType]);
+      React.useEffect(() => {
+        loadRecords();
+        return () => recordsRequest.current?.abort();
+      }, [loadRecords]);
 
-      const onConnectionSaved = (next) => {
-        setConnection(next);
-        setShowSettings(false);
+      const onConnectionSaved = payload => {
+        manager.accept(payload.connection, payload.products);
         setError(null);
-        setProducts(null);
-        setProductId('all');
+        if (!focusHint) {
+          setProductId('all');
+          setSelectedId(null);
+          setDetailOpen(false);
+        }
         setRecords(null);
-        setSelectedId(null);
       };
 
       const switchEntity = (next) => {
@@ -956,37 +1045,24 @@ window.__ModuleLoader__.load({
         return map;
       }, [records, connection]);
 
-      const statusLabel = connection === null
-        ? t('settings.notConfigured')
-        : connection.configured
-          ? t('settings.connected', { account: connection.account ?? '', baseURL: connection.baseURL ?? '' })
-          : t('settings.notConfigured');
-
-      return h('section', { className: 'zentao-page', 'aria-label': t('title') },
+      return h('section', { className: 'zentao-page eden-service-panel', 'aria-label': t('title') },
         h(PanelStyles),
-        h('div', { className: 'zentao-head' },
-          h('div', { className: 'zentao-head-text' },
-            h('h1', null, t('title')),
-            h('p', { className: 'zentao-subtitle' }, t('subtitle')),
-          ),
-          h('div', { className: 'zentao-head-actions' },
-            h('span', {
-              className: `zentao-conn-status${configured ? ' zentao-conn-ok' : ' zentao-conn-off'}`,
-              title: statusLabel,
-            }, configured ? `● ${connection.account}` : `● ${t('settings.notConfigured')}`),
-            h('button', { type: 'button', className: 'zentao-button', onClick: () => setShowSettings(true) }, t('settings.open')),
-            h('button', { type: 'button', className: 'zentao-button', onClick: loadRecords, disabled: loading || !configured || productId === null },
-              loading ? t('refreshing') : t('refresh')),
-          ),
-        ),
-        showSettings
-          ? h(ConnectionDialog, { t, status: connection, onClose: () => setShowSettings(false), onSaved: onConnectionSaved })
+        h(panel.PanelHeader, {
+          t, title: t('title'), subtitle: t('subtitle'), state, onConnect: manager.show,
+          onRefresh: () => { loadRecords(); setDetailRefresh(value => value + 1); },
+          refreshLabel: loading ? t('refreshing') : t('refresh'), refreshing: loading,
+        }),
+        manager.open
+          ? h(ConnectionDialog, {
+              t, status: connection, onClose: manager.close, onSaved: onConnectionSaved,
+              needsAuth: state.status === 'needs-auth', message: state.status === 'needs-auth' ? state.message : undefined,
+            })
           : null,
+        h(panel.ConnectionState, {
+          t, state, onConnect: manager.show, retry: manager.check, connectHint: t('error.notConfigured'),
+        }),
         !configured
-          ? h('div', { className: 'zentao-error', role: 'alert' },
-              h('strong', null, t('error.title')),
-              h('span', null, t('error.notConfigured')),
-              h('button', { type: 'button', className: 'zentao-button', onClick: () => setShowSettings(true) }, t('settings.open')))
+          ? null
           : h('div', { className: 'zentao-filters' },
               h('div', { className: 'zentao-field' },
                 h('span', { className: 'zentao-field-label' }, t('entity.label')),
@@ -998,10 +1074,10 @@ window.__ModuleLoader__.load({
                   }, t(`entity.${value}`))))),
               h('label', { className: 'zentao-field' },
                 h('span', { className: 'zentao-field-label' }, t('product.label')),
-                products === null
+                 products === undefined
                   ? h('span', { className: 'zentao-field-value' }, t('list.loading'))
-                  : h('select', {
-                      className: 'zentao-select', value: String(productId ?? 'all'), 'aria-label': t('product.label'),
+                  : h(panel.Field, {
+                      as: 'select', className: 'zentao-select', value: String(productId ?? 'all'), 'aria-label': t('product.label'),
                       onChange: (event) => {
                         const value = event.target.value;
                         setProductId(value === 'all' ? 'all' : Number(value));
@@ -1035,8 +1111,8 @@ window.__ModuleLoader__.load({
               }, mineOnly
                 ? `◉ ${t('filter.mine.on', { count: mineCount })}`
                 : `○ ${t('filter.mine.off', { count: mineCount })}`),
-              h('input', {
-                type: 'search', className: 'zentao-input', placeholder: t('search.placeholder'),
+               h(panel.Field, {
+                 type: 'search', className: 'zentao-search', placeholder: t('search.placeholder'),
                 'aria-label': t('search.label'), value: search, onChange: (event) => setSearch(event.target.value),
               }),
             ),
@@ -1044,10 +1120,10 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'zentao-error', role: 'alert' },
               h('strong', null, t('error.title')),
               h('span', null, error.message ?? ''),
-              h('button', { type: 'button', className: 'zentao-button', onClick: () => { setError(null); loadProducts(); loadRecords(); } }, t('list.retry')))
+              h(Button, { variant: 'outline', size: 'sm', onClick: loadRecords }, t('list.retry')))
           : configured
-            ? h('div', { className: 'zentao-body' },
-                h('div', { className: 'zentao-list', ref: listRef },
+             ? h('div', { className: 'zentao-body eden-service-split', 'data-detail-open': showingDetail },
+                 h('div', { className: 'zentao-list eden-service-list', ref: listRef },
                   h('div', { className: 'zentao-list-head', role: 'status' },
                     records === null || loading
                       ? t('list.loading')
@@ -1061,16 +1137,22 @@ window.__ModuleLoader__.load({
                     : null,
                   h('div', { className: 'zentao-list-rows', role: 'list' },
                     !loading && records !== null && rows.length === 0
-                      ? h('div', { className: 'zentao-list-empty' }, t('list.empty'))
+                       ? h(panel.EmptyState, { title: t('list.empty') })
                       : rows.map((record) => h('div', { role: 'listitem', key: record.id, 'data-record-id': record.id },
-                          h(RecordRow, { t, entity, record, selected: String(selectedId) === String(record.id), onSelect: setSelectedId })))),
+                           h(RecordRow, {
+                             t, entity, record, selected: String(selectedId) === String(record.id),
+                             onSelect: id => { setSelectedId(id); setDetailOpen(true); },
+                           })))),
                 ),
-                h('div', { className: 'zentao-detail-pane' },
+                 h('div', { className: 'zentao-detail-pane eden-service-detail' },
+                   h(panel.BackToList, { t, open: showingDetail, onBack: () => setDetailOpen(false), listRef }),
                   selectedId === null
-                    ? h('div', { className: 'zentao-detail-empty' },
-                        h('h2', null, t('detail.empty.title')),
-                        h('p', null, t('detail.empty.body')))
-                    : h(RecordDetail, { key: `${entity}:${selectedId}`, t, entity, recordId: selectedId, baseURL: connection?.baseURL, allowWrites: connection?.allowWrites === true, onLoad: loadRecords, onChanged: loadRecords })),
+                     ? h(panel.EmptyState, { title: t('detail.empty.title') }, t('detail.empty.body'))
+                    : h(RecordDetail, {
+                        key: `${directoryKey}:${entity}:${selectedId}`, t, entity, recordId: selectedId,
+                        baseURL: connection?.baseURL, allowWrites: connection?.allowWrites === true,
+                        historyNames, detailRefresh, onChanged: loadRecords,
+                      })),
               )
             : null,
       );
@@ -1306,38 +1388,19 @@ window.__ModuleLoader__.load({
 
     /** Copy this record's /zentao command so the user can paste it into the composer. */
     function SendToChat({ t, entity, recordId }) {
-      const [hint, setHint] = React.useState(null);
-      const send = () => {
-        const line = `/zentao ${entity === 'stories' ? 'story' : 'bug'} ${recordId}`;
-        const done = () => setHint(t('detail.sendToChatHint'));
-        const fail = () => setHint(t('detail.sendToChatFailed'));
-        try {
-          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-            navigator.clipboard.writeText(line).then(done, fail);
-          } else {
-            fail();
-          }
-        } catch {
-          fail();
-        }
-      };
-      return h('div', { className: 'zentao-send-chat' },
-        h('button', { type: 'button', className: 'zentao-button', onClick: send }, t('detail.sendToChat')),
-        hint !== null ? h('span', { className: 'zentao-send-chat-hint' }, hint) : null,
-      );
+      const command = `/zentao ${entity === 'stories' ? 'story' : 'bug'} ${recordId}`;
+      return h(panel.SendToChat, { key: command, t, command });
     }
 
     const CSS = `
 .zentao-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 20px 24px 16px; gap: 14px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); overflow: auto; }
-.zentao-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding-top: var(--dsh-frame-top-clearance, 0px); }
-.zentao-head-text h1 { margin: 0; font-size: 20px; line-height: 1.3; font-weight: 600; }
-.zentao-subtitle { margin: 4px 0 0; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.zentao-page .eden-service-head { margin-bottom: 0; padding-top: var(--dsh-frame-top-clearance, 0px); }
 .zentao-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 .zentao-field { display: flex; flex-direction: column; gap: 4px; }
 .zentao-field-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .zentao-field-value { font-size: 13px; color: var(--dsw-alias-label-secondary); }
-.zentao-select, .zentao-input { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); padding: 7px 10px; font-size: 13px; min-width: 220px; }
-.zentao-input { min-width: 200px; }
+.zentao-filters .zentao-select { width: 220px; max-width: 100%; }
+.zentao-filters .zentao-search { width: 200px; max-width: 100%; }
 .zentao-mine-toggle { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); padding: 7px 14px; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .zentao-mine-toggle:hover { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
 .zentao-mine-active { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
@@ -1349,11 +1412,10 @@ window.__ModuleLoader__.load({
 .zentao-button { border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); padding: 7px 14px; font-size: 13px; cursor: pointer; }
 .zentao-button:hover:not(:disabled) { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
 .zentao-button:disabled { opacity: 0.55; cursor: default; }
-.zentao-body { display: flex; gap: 16px; flex: 1; min-height: 0; }
-.zentao-list { width: 380px; min-width: 280px; display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
+.zentao-body { display: grid; grid-template-columns: minmax(200px, min(32%, 340px)) minmax(0, 1fr); gap: 12px; flex: 1; min-height: 0; }
+.zentao-list { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
 .zentao-list-head { padding: 8px 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .zentao-list-rows { overflow: auto; flex: 1; min-height: 0; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
-.zentao-list-empty { padding: 24px 12px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .zentao-list-notice, .zentao-list-focus { margin: 6px 8px 0; padding: 6px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .zentao-list-focus { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
 .zentao-row { display: flex; gap: 8px; align-items: flex-start; text-align: left; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; padding: 8px 10px; cursor: pointer; font-size: 13px; }
@@ -1370,18 +1432,35 @@ window.__ModuleLoader__.load({
 .zentao-chip-success { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
 .zentao-detail-pane { flex: 1; min-width: 0; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
 .zentao-detail { padding: 18px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
-.zentao-detail-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--dsw-alias-label-secondary); text-align: center; padding: 24px; }
-.zentao-detail-empty h2 { margin: 0; font-size: 15px; color: var(--dsw-alias-label-primary); font-weight: 600; }
-.zentao-detail-empty p { margin: 0; font-size: 13px; }
 .zentao-detail-title { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
 .zentao-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.zentao-detail-head .zentao-detail-title { flex: 1; min-width: 200px; }
+.zentao-detail-head .zentao-detail-title { flex: 1; min-width: min(200px, 100%); }
+.zentao-detail-actions { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .zentao-meta-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 20px; }
 .zentao-meta-row { display: flex; gap: 8px; font-size: 13px; }
 .zentao-meta-label { color: var(--dsw-alias-label-secondary); flex: none; }
 .zentao-meta-value { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 .zentao-section { display: flex; flex-direction: column; gap: 6px; }
 .zentao-section-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.zentao-history { gap: 10px; }
+.zentao-history-title { align-self: flex-start; margin: 0; scroll-margin-top: 12px; font-size: 14px; font-weight: 600; }
+.zentao-history-empty { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.zentao-history-list { list-style: none; margin: 0 0 0 4px; padding: 0; }
+.zentao-history-item { position: relative; display: grid; gap: 6px; min-width: 0; padding: 0 0 14px 15px; border-left: 1px solid var(--dsw-alias-border-l1); }
+.zentao-history-item:last-child { padding-bottom: 0; border-left-color: transparent; }
+.zentao-history-item::before { content: ''; position: absolute; inset: 6px auto auto -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-border-l2); }
+.zentao-history-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; font-size: 13px; overflow-wrap: anywhere; }
+.zentao-history-entry time { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.zentao-history-comment { min-width: 0; }
+.zentao-history-comment .zentao-steps { white-space: pre-line; overflow-x: auto; }
+.zentao-history-comment .zentao-steps > :first-child { margin-top: 0; }
+.zentao-history-comment .zentao-steps > :last-child { margin-bottom: 0; }
+.zentao-history-changes { color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.zentao-history-changes summary { width: fit-content; cursor: pointer; }
+.zentao-history-changes dl { display: grid; gap: 4px; margin: 6px 0 0; }
+.zentao-history-changes dl > div { display: grid; grid-template-columns: minmax(66px, max-content) minmax(0, 1fr); gap: 8px; }
+.zentao-history-changes dd { margin: 0; }
+.zentao-history-more { align-self: flex-start; }
 .zentao-steps { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; background: var(--dsw-alias-bg-layer-2); }
 .zentao-image-button { max-width: 100%; padding: 0; cursor: zoom-in; }
 .zentao-image-button:disabled { cursor: default; }
@@ -1400,27 +1479,14 @@ window.__ModuleLoader__.load({
 .zentao-error { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 10px; color: var(--dsw-alias-label-primary); font-size: 13px; }
 .zentao-error-title { margin: 0; font-size: 14px; color: var(--dsw-alias-state-error-primary); }
 .zentao-detail .zentao-error { align-self: stretch; }
-.zentao-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
-.zentao-conn-status { font-size: 12px; color: var(--dsw-alias-label-secondary); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.zentao-conn-ok { color: var(--dsw-alias-state-success-primary); }
-.zentao-conn-off { color: var(--dsw-alias-state-warn-primary); }
-.zentao-dialog-backdrop { position: fixed; inset: 0; background: color-mix(in srgb, var(--dsw-alias-bg-base) 55%, transparent); display: flex; align-items: center; justify-content: center; z-index: 60; }
-.zentao-dialog { display: flex; flex-direction: column; gap: 12px; width: 420px; max-width: calc(100vw - 48px); max-height: calc(100vh - 48px); overflow: auto; padding: 20px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: 0 12px 40px rgb(0 0 0 / 0.25); }
-.zentao-dialog-title { margin: 0; font-size: 15px; font-weight: 600; }
-.zentao-dialog .zentao-input { min-width: 0; width: 100%; }
-.zentao-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dsw-alias-label-primary); }
-.zentao-dialog-error { font-size: 12px; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
-.zentao-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .zentao-button-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
 .zentao-button-primary:hover:not(:disabled) { color: var(--dsw-alias-bg-base); filter: brightness(1.08); }
-.zentao-textarea { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); padding: 7px 10px; font-size: 13px; font-family: inherit; resize: vertical; min-height: 60px; }
 .zentao-actions { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 12px 14px; background: var(--dsw-alias-bg-layer-2); }
 .zentao-actions-disabled { color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .zentao-actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .zentao-action-op { padding: 5px 12px; font-size: 12px; }
 .zentao-action-op-active { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
 .zentao-action-form { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
-.zentao-action-form .zentao-select { min-width: 0; width: 100%; }
 .zentao-action-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 .zentao-action-feedback { font-size: 12px; }
 .zentao-action-feedback-ok { color: var(--dsw-alias-state-success-primary); }
@@ -1451,8 +1517,6 @@ window.__ModuleLoader__.load({
 .zentao-card-row-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .zentao-card-btn { flex: none; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); padding: 3px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .zentao-card-btn:hover { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-.zentao-send-chat { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.zentao-send-chat-hint { font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 `;
 
     return {
@@ -1471,7 +1535,7 @@ window.__ModuleLoader__.load({
           order: 20,
           locale: NS,
           label: () => t('panel.label'),
-        }, ZenTaoIcon));
+        }, panel.Icon));
 
         const cardActions = {
           openRecord(target) {

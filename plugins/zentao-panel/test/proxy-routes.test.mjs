@@ -12,7 +12,7 @@ const config = {
   allowWrites: true,
 };
 
-function registerRoutes() {
+function registerRoutes(settings = config, edit) {
   const routes = new Map();
   const ctx = {
     effect(fn) { return fn(); },
@@ -24,7 +24,11 @@ function registerRoutes() {
     systemPrompt: { section() { return () => {}; } },
     inject(_keys, fn) { fn(this); },
   };
-  apply(ctx, Config['~standard'].validate(config).value);
+  if (edit) {
+    ctx.fiber = { entry: {} };
+    ctx.configEditor = { edit };
+  }
+  apply(ctx, Config['~standard'].validate(settings).value);
   return routes;
 }
 
@@ -57,6 +61,104 @@ test('owner can read connection settings through the authenticated proxy', async
       allowWrites: true,
     },
   });
+});
+
+test('bug and story details carry ordered history and rich comments through the read-only proxy', async t => {
+  const notes = '<p>Fix verified. <img src="/zentao/file-read-7.png"></p>';
+  const actions = [
+    { id: '7', action: 'assigned', actor: 'reviewer', date: '2026-12-01 11:30:00', extra: 'developer', comment: '<p>Checking.</p>' },
+    { id: '4', action: 'opened', actor: 'reporter', date: '2026-12-01 09:00:00' },
+    {
+      id: '5', action: 'assigned', actor: 'reviewer', date: '2026-12-01 10:30:00',
+      extra: 'developer', comment: notes, objectType: 'bug', vision: 'rnd',
+      history: [
+        { field: 'assignedTo', old: 'reviewer', new: 'developer', oldValue: '评审员', newValue: '开发者', diff: '<p>diff</p>' },
+        { field: 'steps', old: 'a', new: 'b' },
+      ],
+    },
+    { id: '6', action: 'assigned', actor: 'developer', date: '2026-12-01 11:30:00', extra: 'developer', comment: '<p>Checked.</p>', history: [] },
+    { id: '3', action: 'edited', actor: 'reviewer' },
+  ];
+  const fetch = t.mock.method(ZenTaoClient.prototype, 'getJson', async path => {
+    if (path === '/bugs/12') return { bug: { id: 12, title: 'Fixture Bug', steps: '<p>Steps</p>' }, actions };
+    if (path === '/stories/23') return { story: { id: 23, title: 'Fixture story', spec: '<p>Spec</p>' }, actions };
+    assert.fail('Unexpected ZenTao read');
+  });
+  const route = registerRoutes({ ...config, allowWrites: false }).get('/zentao-api');
+  for (const body of [{ action: 'bug', args: { bugId: 12 } }, { action: 'story', args: { storyId: 23 } }]) {
+    const data = JSON.parse((await request(route, owner, { body })).content);
+    assert.equal(data.ok, true);
+    assert.deepEqual(data.history.map(entry => entry.id), [4, 5, 6, 7, 3]);
+    assert.equal(data.history[3].action, 'assigned', 'missing changes do not establish a comment-only operation');
+    assert.equal(data.history[2].action, 'commented');
+    assert.equal(data.history[2].assignee, '');
+    assert.deepEqual(data.history[1], {
+      id: 5, action: 'assigned', actor: 'reviewer', date: '2026-12-01 10:30:00',
+      assignee: '开发者', comment: notes,
+      changes: [{ field: 'assignedTo', before: '评审员', after: '开发者' }],
+    });
+  }
+  assert.equal(fetch.mock.callCount(), 2, 'history uses the existing detail read');
+  assert.equal(Object.hasOwn(await new ZenTaoClient().bug(12), 'history'), false);
+});
+
+test('distinguishes a supported empty history from a detail API without actions', async t => {
+  t.mock.method(ZenTaoClient.prototype, 'getJson', async path => path === '/bugs/12'
+    ? { bug: { id: 12 }, actions: [] }
+    : { story: { id: 23 } });
+  const route = registerRoutes().get('/zentao-api');
+  const bug = JSON.parse((await request(route, owner, { body: { action: 'bug', args: { bugId: 12 } } })).content);
+  const story = JSON.parse((await request(route, owner, { body: { action: 'story', args: { storyId: 23 } } })).content);
+  assert.deepEqual(bug.history, []);
+  assert.equal(story.history, null);
+});
+
+test('initial connection check reuses products and distinguishes missing credentials, rejected login and upstream errors', async t => {
+  let response = { products: [{ id: 4, name: 'Fixture' }] };
+  let status = 200;
+  const fetch = t.mock.method(globalThis, 'fetch', async url => String(url).endsWith('/users/login')
+    ? Response.json({ status: 'success', token: 'fixture-token' })
+    : Response.json(response, { status }));
+  const read = async route => JSON.parse((await request(route, owner, { body: { action: 'checkConnection' } })).content).state;
+  assert.equal((await read(registerRoutes({}).get('/zentao-api'))).status, 'unconfigured');
+  assert.equal(fetch.mock.callCount(), 0);
+
+  const route = registerRoutes().get('/zentao-api');
+  const ready = await read(route);
+  assert.equal(ready.status, 'ready');
+  assert.deepEqual(ready.products, [{ id: 4, name: 'Fixture', code: null, status: null, order: null }]);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(Object.hasOwn(ready.connection, 'password'), false);
+
+  status = 403;
+  response = { error: 'permission denied' };
+  assert.equal((await read(route)).status, 'error');
+  status = 401;
+  assert.equal((await read(route)).status, 'needs-auth');
+  status = 503;
+  assert.equal((await read(route)).status, 'error');
+});
+
+test('saving a validated ZenTao connection preserves the old settings if persistence fails', async t => {
+  let stored = { ...config };
+  let failSave = true;
+  t.mock.method(ZenTaoClient.prototype, 'products', async () => [{ id: 7, name: 'Fixture' }]);
+  const routes = registerRoutes(config, async (_entry, mutate) => {
+    if (failSave) throw new Error('Fixture configuration unavailable');
+    stored = mutate(stored, {});
+  });
+  const route = routes.get('/zentao-api');
+  const save = async () => JSON.parse((await request(route, owner, {
+    body: { action: 'saveConnection', args: { baseURL: config.baseURL, account: config.account, allowWrites: false } },
+  })).content);
+  assert.equal((await save()).code, 'save-failed');
+  const before = await request(route, owner, { body: { action: 'connection' } });
+  assert.equal(JSON.parse(before.content).connection.allowWrites, true);
+  failSave = false;
+  const after = await save();
+  assert.equal(after.connection.allowWrites, false);
+  assert.deepEqual(after.products, [{ id: 7, name: 'Fixture' }]);
+  assert.equal(stored.password, config.password);
 });
 
 test('owner can preview an octet-stream image through the authenticated proxy', async (t) => {

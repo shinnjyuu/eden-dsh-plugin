@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Jenkins Panel",
+    "description": "Browse Jenkins jobs, builds, and logs, and trigger builds with confirmation from Work."
+  }
+}

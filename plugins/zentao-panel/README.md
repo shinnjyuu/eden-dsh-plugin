@@ -2,7 +2,7 @@
 
 A sidebar panel plugin for the DeepSeek Harness web UI that browses and manages [ZenTao](https://www.zentao.net/) (禅道) products, bugs, and stories over the REST v2 API.
 
-![icon](icon.svg)
+![icon](icon.png)
 
 ## Features
 
@@ -10,6 +10,7 @@ A sidebar panel plugin for the DeepSeek Harness web UI that browses and manages 
 - **Bug & story browsing** — switch between bugs and development stories per product, or across **all products** at once (merged, newest first).
 - **Filters** — unresolved/all scope, a "mine only" toggle (records assigned to or created by the signed-in account, with per-product counts), and id/title search.
 - **Detail view** — status/stage/priority metadata, sanitized rich-text descriptions and acceptance criteria, inline previews for embedded images, and download links for attachments.
+- **Record history** — follow each Bug or story from creation through later actions. Comments keep their formatting and inline image previews.
 - **Write actions** (opt-in via the "allow writes" switch): assign, resolve, close, activate, and comment — each verified by reading the record back after the write.
 - **In-chat record cards** — `zentao_bug` / `zentao_story` / list results render as structured cards in the conversation (status, priority, stage, assignee, attachment count) instead of raw JSON, with an **Open in panel** button that focuses the matching record.
 - **Slash command cards** — `/zentao <id>`, `/zentao bug <id>`, `/zentao story <id>`, and `/zentao-mine` display cards through DSH's dedicated `conversation.chat.commandview` slot. My work is grouped into Bugs and Stories with status, priority, assignee, and panel navigation. Commands do not start a model turn.

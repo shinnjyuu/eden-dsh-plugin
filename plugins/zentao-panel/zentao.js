@@ -26,6 +26,40 @@ function extractRichFiles(map, html) {
   }
 }
 
+const FLOW_FIELDS = new Set(['assignedTo', 'status', 'stage', 'resolution', 'closedReason', 'pri', 'severity', 'title']);
+
+/** The detail endpoint returns actions beside the record. Keep only what the timeline displays. */
+function recordHistory(actions) {
+  if (!Array.isArray(actions)) return null;
+  return actions.flatMap(entry => {
+    const id = Number(entry?.id);
+    if (!Number.isSafeInteger(id) || id < 1) return [];
+    const label = value => typeof value === 'string' || typeof value === 'number'
+      ? String(value).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+      : '';
+    const action = label(entry.action).toLowerCase();
+    const comment = typeof entry.comment === 'string' ? entry.comment.trim() : '';
+    const rawChanges = Array.isArray(entry.history) ? entry.history : null;
+    // Adding a standalone note uses assignTo with the original assignee.
+    const commentOnly = action === 'assigned' && comment && rawChanges?.every(change =>
+      change?.field === 'assignedDate'
+      || (change?.field === 'assignedTo' && typeof change.old === 'string' && change.old === change.new));
+    const changes = (rawChanges ?? []).flatMap(change => {
+      if (!FLOW_FIELDS.has(change?.field)) return [];
+      const before = label(change.oldValue) || label(change.old);
+      const after = label(change.newValue) || label(change.new);
+      return before === after ? [] : [{ field: change.field, before, after }];
+    });
+    const assignee = action === 'assigned' && !commentOnly
+      ? changes.find(change => change.field === 'assignedTo')?.after || label(entry.extra)
+      : '';
+    return [{
+      id, action: commentOnly ? 'commented' : action, actor: label(entry.actor), date: label(entry.date), assignee, comment, changes,
+    }];
+  }).sort((first, second) =>
+    Number(!first.date) - Number(!second.date) || first.date.localeCompare(second.date) || first.id - second.id);
+}
+
 /**
  * ZenTao REST v2 client driven by user-configured credentials: one cached
  * short-lived token, GET reads, JSON writes, and binary file downloads.
@@ -76,11 +110,18 @@ class ZenTaoClient {
         body: JSON.stringify({ account: this.credentials.account, password: this.credentials.password }),
         signal: AbortSignal.timeout(15000),
       });
-      if (!response.ok) throw new Error(`禅道登录失败：HTTP ${response.status}`);
-      const payload = await response.json();
-      if (payload.status !== 'success' || typeof payload.token !== 'string') {
-        throw new Error('禅道登录失败：账号或密码不正确');
+      if (!response.ok) {
+        const error = new Error('禅道登录失败');
+        error.status = response.status;
+        throw error;
       }
+      const payload = await response.json();
+      if (payload.status === 'fail') {
+        const error = new Error('禅道登录失败：账号或密码不正确');
+        error.status = 401;
+        throw error;
+      }
+      if (payload.status !== 'success' || typeof payload.token !== 'string') throw new Error('禅道登录响应无效');
       this.tokenIssuedAt = Date.now();
       return payload.token;
     })();
@@ -99,14 +140,17 @@ class ZenTaoClient {
   }
 
   /** One authenticated GET returning parsed JSON; re-authenticates once on 401. */
-  async getJson(path) {
+  async getJson(path, signal) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      signal?.throwIfAborted();
       const token = await this.token();
+      const timeout = AbortSignal.timeout(30000);
       const response = await fetch(`${this.base}${path}`, {
         headers: { token, accept: 'application/json' },
-        signal: AbortSignal.timeout(30000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (response.status === 401 && attempt === 0) {
+        await response.body?.cancel();
         this.invalidateToken();
         continue;
       }
@@ -198,8 +242,8 @@ class ZenTaoClient {
   }
 
   /** Every visible product (paged, up to a sane cap). */
-  async products() {
-    const page = await this.getJson('/products?recPerPage=1000&pageID=1');
+  async products(signal) {
+    const page = await this.getJson('/products?recPerPage=1000&pageID=1', signal);
     const products = Array.isArray(page.products) ? page.products : [];
     return products.map((p) => ({ id: p.id, name: p.name, code: p.code ?? null, status: p.status ?? null, order: p.order ?? null }));
   }
@@ -270,8 +314,8 @@ class ZenTaoClient {
   }
 
   /** One story's full detail, with embedded file ids extracted from rich text. */
-  async story(storyId) {
-    const payload = await this.getJson(`/stories/${encodeURIComponent(String(storyId))}`);
+  async story(storyId, { includeHistory = false, signal } = {}) {
+    const payload = await this.getJson(`/stories/${encodeURIComponent(String(storyId))}`, signal);
     if (payload && payload.status === 'fail') throw new Error(`禅道请求失败：${payload.message ?? '需求不存在'}`);
     const story = payload.story ?? payload;
     const richFiles = new Map();
@@ -295,12 +339,14 @@ class ZenTaoClient {
       embeddedFileIds: [...richFiles.keys()].sort((a, b) => a - b),
       attachments,
       richFiles: [...richFiles.values()],
+      ...(includeHistory ? { history: recordHistory(payload.actions ?? story.actions) } : {}),
     };
   }
 
   /** One bug's full detail, with embedded file ids extracted from rich text. */
-  async bug(bugId) {
-    const payload = await this.getJson(`/bugs/${encodeURIComponent(String(bugId))}`);
+  async bug(bugId, { includeHistory = false, signal } = {}) {
+    const payload = await this.getJson(`/bugs/${encodeURIComponent(String(bugId))}`, signal);
+    if (payload?.status === 'fail') throw new Error(`禅道请求失败：${payload.message ?? 'Bug 不存在'}`);
     const bug = payload.bug ?? payload;
     const richFiles = new Map();
     for (const field of ['steps', 'description', 'comment', 'result', 'feedback']) {
@@ -319,6 +365,7 @@ class ZenTaoClient {
       embeddedFileIds: [...richFiles.keys()].sort((a, b) => a - b),
       attachments,
       richFiles: [...richFiles.values()],
+      ...(includeHistory ? { history: recordHistory(payload.actions ?? bug.actions) } : {}),
     };
   }
 
@@ -390,9 +437,9 @@ class ZenTaoClient {
 
   // --- Write operations (bug & story) -------------------------------------
 
-  /** Visible users for assignment pickers ({ account, realname }). */
-  async users() {
-    const page = await this.getJson('/users?recPerPage=1000&pageID=1');
+  /** Visible users for assignment pickers and history labels ({ account, realname }). */
+  async users(signal) {
+    const page = await this.getJson('/users?recPerPage=1000&pageID=1', signal);
     const users = Array.isArray(page.users) ? page.users : [];
     return users
       .filter((user) => !user.deleted || user.deleted === '0' || user.deleted === 0)

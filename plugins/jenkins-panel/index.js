@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createConnections } from './connection.js';
 import { JenkinsClient, JenkinsError, positiveInteger, validateParameters } from './jenkins.js';
 
@@ -86,8 +87,9 @@ export function apply(ctx) {
       return previous.result;
     }
     const entry = { signature, connection, completedAt: 0 };
+    const services = Array.isArray(parameters.SERVICE) ? parameters.SERVICE : [];
     entry.result = client.start(job, parameters, () => ensureCurrent(connection))
-      .then(result => buildCard(connection, job, result))
+      .then(result => buildCard(connection, job, { ...result, services }))
       .finally(() => { entry.completedAt = Date.now(); });
     receipts.set(key, entry);
     return entry.result;
@@ -95,17 +97,87 @@ export function apply(ctx) {
 
   async function status(args, signal) {
     const { connection, client } = await current(args, signal);
-    const job = await client.job(args.job);
+    const job = await client.job(args.job, { includeParameters: false });
     return buildCard(connection, job, await client.status(job, args));
+  }
+
+  async function watchBuild(args, signal) {
+    if ((args.buildNumber === undefined) === (args.queueId === undefined)) {
+      throw new JenkinsError('bad-request', '请指定要跟踪的构建号或队列号');
+    }
+    const waitSeconds = args.waitSeconds ?? 45;
+    if (!Number.isSafeInteger(waitSeconds) || waitSeconds < 1 || waitSeconds > 120) {
+      throw new JenkinsError('bad-request', '监控时长须在 1 到 120 秒之间');
+    }
+    const { connection } = await current(args, signal);
+    const limit = AbortSignal.timeout(waitSeconds * 1000);
+    const budget = signal ? AbortSignal.any([signal, limit]) : limit;
+    let target = { job: args.job, connectionId: connection.id, buildNumber: args.buildNumber, queueId: args.queueId };
+    let latest;
+    try {
+      for (;;) {
+        latest = await status(target, budget);
+        if (latest.state !== 'queued' && latest.state !== 'running') break;
+        if (latest.build) target = { job: args.job, connectionId: connection.id, buildNumber: latest.build.number };
+        await delay(4000, undefined, { signal: budget });
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!limit.aborted || !latest) throw error;
+    }
+    const result = { ...latest, waitTimedOut: latest.state === 'queued' || latest.state === 'running' };
+    if (!latest.build || limit.aborted) return result;
+    const { client } = await current({ connectionId: connection.id }, budget);
+    const number = latest.build.number;
+    const failed = latest.state === 'failure' || latest.state === 'unstable';
+    const [stages, log] = await Promise.allSettled([
+      client.stages(args.job, number),
+      failed ? client.log(args.job, number, 0, 8 * 1024) : undefined,
+    ]);
+    signal?.throwIfAborted();
+    if (stages.status === 'fulfilled') result.stages = stages.value;
+    if (log.status === 'fulfilled' && log.value) {
+      result.log = log.value.text;
+      result.logTruncated = log.value.truncated;
+    }
+    if (stages.status === 'rejected' || log.status === 'rejected') result.diagnosticsUnavailable = true;
+    return result;
+  }
+
+  async function checkConnection(signal) {
+    const info = await connections.status();
+    if (!info.configured) {
+      return info.recoveryMessage
+        ? { status: 'needs-auth', message: info.recoveryMessage }
+        : { status: 'unconfigured' };
+    }
+    try {
+      const { connection, client } = await current({ connectionId: info.id }, signal);
+      await client.verifyIdentity();
+      if (!connections.isCurrent(connection)) {
+        return { status: 'error', message: 'Jenkins 连接已更改，请重试。' };
+      }
+      return { status: 'ready', connection: info };
+    } catch (error) {
+      const problem = explain(error);
+      const timeout = error.name === 'TimeoutError' || error.cause?.name === 'TimeoutError';
+      return {
+        status: problem.code === 'login-required' ? 'needs-auth' : 'error',
+        connection: info,
+        message: timeout ? '连接 Jenkins 超时，请重试。' : problem.message,
+      };
+    }
   }
 
   async function panelAction(action, args, signal) {
     if (action === 'connection') return connections.status();
+    if (action === 'checkConnection') return checkConnection(signal);
     if (action === 'saveConnection') return connections.save(args, signal);
     if (action === 'status') return status(args, signal);
     const { connection, client } = await current(args, signal);
     switch (action) {
       case 'list': return client.list(args);
+      case 'overview': return client.overview(args);
       case 'job': return client.job(args.job);
       case 'queue': return client.queue(args.job);
       case 'stages': return client.stages(args.job, args.buildNumber);
@@ -156,14 +228,16 @@ export function apply(ctx) {
 
   ctx.effect(() => ctx.commands.register({
     name: 'jenkins',
-    description: '查看 Jenkins 构建结果，输入任务全名或任务全名加 #构建号',
-    input: { hint: '<任务全名> [#构建号]' },
+    description: '查看 Jenkins 构建或队列状态，支持指定构建号或队列号',
+    input: { hint: '<任务全名> [#构建号 | queue:队列号]' },
     async handler({ rawInput, signal }) {
       try {
         const input = String(rawInput ?? '').trim();
-        if (!input) return { kind: 'error', text: '用法 /jenkins 文件夹/任务名 #123' };
-        const match = /^(.+?)\s+#(\d+)$/.exec(input);
-        const args = match ? { job: match[1], buildNumber: Number(match[2]) } : { job: input };
+        if (!input) return { kind: 'error', text: '用法 /jenkins 文件夹/任务名 #123 或 /jenkins 文件夹/任务名 queue:456' };
+        const match = /^(.+?)\s+(?:#(\d+)|queue:(\d+))$/.exec(input);
+        const args = { job: match?.[1] ?? input };
+        if (match?.[2] !== undefined) args.buildNumber = Number(match[2]);
+        if (match?.[3] !== undefined) args.queueId = Number(match[3]);
         const result = await status(args, signal);
         return { kind: 'success', text: JSON.stringify(result) };
       } catch (error) {
@@ -175,6 +249,7 @@ export function apply(ctx) {
   const jobParameter = { type: 'string', description: 'Jenkins 任务全名，包含文件夹，来自 jenkins_jobs', required: true };
   const buildNumberParameter = { type: 'integer', description: 'Jenkins 构建号' };
   const queueIdParameter = { type: 'integer', description: 'Jenkins 队列号，由触发请求或 jenkins_queue 返回' };
+  const connectionIdParameter = { type: 'string', description: '触发回执或构建卡片中的 Jenkins 连接 ID，用来定位同一连接' };
 
   function registerTool(toolName, description, parameters, execute, write = false) {
     ctx.effect(() => ctx.tools.register({
@@ -201,8 +276,13 @@ export function apply(ctx) {
   });
 
   registerTool('jenkins_build_status', '查询 Jenkins 构建或排队状态', {
-    job: jobParameter, buildNumber: buildNumberParameter, queueId: queueIdParameter,
+    job: jobParameter, buildNumber: buildNumberParameter, queueId: queueIdParameter, connectionId: connectionIdParameter,
   }, (args, exec) => status(args, exec.signal));
+
+  registerTool('jenkins_watch_build', '跟踪指定 Jenkins 队列或构建直到结束，失败时返回可读取的阶段和日志末段。监控超时仍可用同一个编号继续查询。', {
+    job: jobParameter, buildNumber: buildNumberParameter, queueId: queueIdParameter, connectionId: connectionIdParameter,
+    waitSeconds: { type: 'integer', description: '单次跟踪秒数，默认 45，最大 120' },
+  }, (args, exec) => watchBuild(args, exec.signal));
 
   registerTool('jenkins_queue', '查询指定 Jenkins 任务的队列', {
     job: jobParameter,
@@ -212,7 +292,7 @@ export function apply(ctx) {
   });
 
   registerTool('jenkins_build_log', '读取指定 Jenkins 构建的阶段和日志末段', {
-    job: jobParameter, buildNumber: { ...buildNumberParameter, required: true },
+    job: jobParameter, buildNumber: { ...buildNumberParameter, required: true }, connectionId: connectionIdParameter,
   }, async (args, exec) => {
     const { client } = await current(args, exec.signal);
     positiveInteger(args.buildNumber, '构建号');
@@ -225,7 +305,7 @@ export function apply(ctx) {
 
   registerTool('jenkins_start_build', '请求本次 Jenkins 构建并等待用户确认', {
     job: jobParameter,
-    parameters: { type: 'object', additionalProperties: true, description: '按任务定义填写构建参数名称和值，省略的参数使用 Jenkins 默认值' },
+    parameters: { type: 'object', additionalProperties: true, description: '按任务定义填写构建参数。复选框传字符串数组，SERVICE 要选择这次部署的服务。其余省略项使用 Jenkins 默认值。' },
   }, async (args, exec) => {
     if (!exec.agent || !exec.callId) {
       throw new JenkinsError('approval-unavailable', '请在 Work 会话中发起构建请求并确认');

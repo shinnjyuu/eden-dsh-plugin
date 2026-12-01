@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "ZenTao",
-    "description": "Browse ZenTao products, bugs, and stories from the sidebar: lists, details, attachments, and ticket actions, with /zentao commands, in-chat record cards, and panel focus."
+    "title": "ZenTao Panel",
+    "description": "Browse, search, and manage ZenTao bugs and stories from Work sessions."
   }
 }

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { apply, Config } from '../index.js';
 import { ZenTaoClient } from '../zentao.js';
 
-const source = await readFile(new URL('../client.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../client.bundle.js', import.meta.url), 'utf8');
 // Exercise the shipped pure parser, not a reimplementation or a React/DOM mock.
 const parserSource = source.slice(source.indexOf('    function readCommandCard('), source.indexOf('    // End command presentation model.'));
 const decode = vm.runInNewContext(`${parserSource}\nreadCommandCard`);

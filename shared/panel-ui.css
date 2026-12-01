@@ -1,0 +1,136 @@
+.eden-service-panel {
+  container: eden-service-panel / inline-size;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+}
+.eden-service-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-bottom: 18px;
+}
+.eden-service-heading, .eden-service-actions, .eden-service-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.eden-service-heading h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.eden-service-heading p {
+  margin: 3px 0 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+.eden-service-actions { flex-wrap: wrap; gap: 8px; }
+.eden-service-status { gap: 5px; font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.eden-service-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.eden-service-icon { display: block; flex: none; object-fit: contain; }
+.eden-service-loading, .eden-service-empty {
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+.eden-service-empty {
+  min-height: 148px;
+  padding: 22px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.eden-service-empty strong { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }
+.eden-service-empty p { margin: 0; line-height: 1.55; }
+.eden-service-placeholders {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: minmax(170px, .42fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.eden-service-placeholders > div {
+  min-height: 148px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+}
+.eden-service-dialog { width: min(440px, calc(100vw - 36px)); }
+.eden-service-form { display: grid; gap: 12px; }
+.eden-service-form label { display: grid; gap: 5px; min-width: 0; }
+.eden-service-form label > span:first-child { color: var(--dsw-alias-label-secondary); }
+.eden-service-field {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+.eden-service-field::placeholder { color: var(--dsw-alias-label-tertiary); }
+.eden-service-field:disabled { opacity: 0.6; }
+textarea.eden-service-field { min-height: 60px; resize: vertical; }
+:is(.eden-service-panel, [role="dialog"]) .eden-service-field:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+.eden-service-form-error {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  overflow-wrap: anywhere;
+}
+.eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eden-service-send-chat { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }
+.eden-service-action-button {
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  padding: 7px 14px;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .eden-service-action-button:hover {
+    border-color: var(--dsw-alias-brand-primary);
+    color: var(--dsw-alias-brand-primary);
+  }
+}
+.eden-service-send-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.eden-service-send-chat code { flex-basis: 100%; overflow-wrap: anywhere; user-select: text; }
+.eden-service-panel .eden-service-back { display: none; }
+@container eden-service-panel (max-width: 700px) {
+  .eden-service-placeholders, .eden-service-split { grid-template-columns: minmax(0, 1fr); }
+  .eden-service-placeholders > :last-child { display: none; }
+  .eden-service-split[data-detail-open='true'] > .eden-service-list,
+  .eden-service-split[data-detail-open='false'] > .eden-service-detail {
+    display: none;
+  }
+  .eden-service-split > .eden-service-detail { width: 100%; box-sizing: border-box; }
+  .eden-service-split .eden-service-back { display: inline-flex; margin: 6px 6px 0; }
+}

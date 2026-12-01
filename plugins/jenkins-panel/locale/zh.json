@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Jenkins 面板",
+    "description": "查看 Jenkins 任务、构建和日志，在 Work 中经确认发起构建。"
+  }
+}

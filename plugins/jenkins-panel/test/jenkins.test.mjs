@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JenkinsClient, normalizeConnection, validateParameters } from '../jenkins.js';
-import { account, createJenkinsFixture, folder, job, lint, password, token, unsupported } from './jenkins-fixture.mjs';
+import { account, createJenkinsFixture, deployment, folder, job, lint, password, token, unsupported } from './jenkins-fixture.mjs';
 
 function client(fixture, mode = 'token') {
   return new JenkinsClient(normalizeConnection({
@@ -50,6 +50,33 @@ test('uses the crumb session in password mode and the correct request for a toke
   assert.equal(fixture.submitted[1].method, 'build');
   assert.equal(fixture.submitted[1].crumb, undefined);
   assert.deepEqual([first, second], [{ state: 'queued', queueId: 1 }, { state: 'queued', queueId: 2 }]);
+});
+
+test('reads static checkboxes and submits each selected service separately', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await createJenkinsFixture();
+  t.after(fixture.close);
+  const api = client(fixture);
+  const detail = await api.job(deployment);
+  assert.deepEqual(detail.unsupported, []);
+  assert.deepEqual(detail.parameters[0].choices, ['api', 'worker', '服务三']);
+  assert.throws(() => validateParameters(detail, { SERVICE: [] }), { code: 'bad-request' });
+  assert.throws(() => validateParameters(detail, { SERVICE: ['api', 'other'] }), { code: 'bad-request' });
+  assert.throws(() => validateParameters(detail, { SERVICE: ['api', 'api'] }), { code: 'bad-request' });
+  const receipt = await api.start(detail, { SERVICE: ['服务三', 'api'] }, () => {});
+  assert.deepEqual(fixture.submitted[0].services, ['api', '服务三']);
+  const queued = await api.overview({});
+  assert.deepEqual(queued.jobs.find(item => item.fullName === deployment).queue[0].services, ['api', '服务三']);
+  fixture.finish(fixture.submitted[0], 10, { building: true });
+  const active = await api.overview({});
+  const running = active.jobs.find(item => item.fullName === deployment).builds[0];
+  assert.equal(running.status, 'running');
+  assert.deepEqual(running.services, ['api', '服务三']);
+  assert.ok(!JSON.stringify(active).includes('fixture-private-build-value'));
+  assert.equal((await api.status(await api.job(deployment), { queueId: receipt.queueId })).build.number, 10);
+  fixture.denyQueue();
+  assert.equal((await api.overview({})).queueAvailable, false);
+  fixture.denyConfig();
+  assert.deepEqual((await api.job(deployment)).unsupported, ['SERVICE']);
 });
 
 test('keeps two builds of the same job tied to their queue IDs after Jenkins expires their queue entries', async t => {

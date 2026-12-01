@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { apply } from '../index.js';
-import { account, createJenkinsFixture, job, password, token } from './jenkins-fixture.mjs';
+import { account, createJenkinsFixture, deployment, job, password, token } from './jenkins-fixture.mjs';
 
 const owner = { principal: { kind: 'owner' } };
 const exec = () => ({ agent: { session: { id: 'work-fixture' } }, callId: randomUUID(), signal: new AbortController().signal });
@@ -62,6 +62,7 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
       assert.equal((await server.request('saveConnection', connection, principal)).status, 403);
       assert.equal((await server.request('start', { job, requestId: randomUUID() }, principal)).status, 403);
     }
+    assert.equal((await server.request('checkConnection')).value.status, 'unconfigured');
     assert.equal(fixture.requests.length, 0);
   });
 
@@ -74,6 +75,10 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
     assert.ok(!JSON.stringify(first).includes(password));
     server = host(credentials, request => decision(request));
     assert.equal((await server.request('connection')).value.id, connectionId);
+    const checked = await server.request('checkConnection');
+    assert.equal(checked.value.status, 'ready');
+    assert.equal(checked.value.connection.id, connectionId);
+    assert.equal(Object.hasOwn(checked.value.connection, 'secret'), false);
     assert.equal((await server.request('job', { job, connectionId })).value.fullName, job);
   });
 
@@ -86,6 +91,22 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
     assert.equal(failed.code, 'save-failed');
     assert.equal(stored, previous);
     assert.equal((await server.request('connection')).value.authMode, 'password');
+  });
+
+  await t.test('checks surface rejected credentials separately from service errors', async t => {
+    const previous = stored;
+    const request = globalThis.fetch;
+    let status = 401;
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      if (new URL(url).pathname.endsWith('/whoAmI/api/json')) return Response.json({}, { status });
+      return request(url, options);
+    });
+    assert.equal((await server.request('checkConnection')).value.status, 'needs-auth');
+    status = 403;
+    assert.equal((await server.request('checkConnection')).value.status, 'error');
+    status = 503;
+    assert.equal((await server.request('checkConnection')).value.status, 'error');
+    assert.equal(stored, previous);
   });
 
   await t.test('the same panel confirmation submits once, with the parameters shown', async () => {
@@ -124,10 +145,46 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
     assert.equal(receipt.state, 'queued');
     assert.equal(receipt.queueId, fixture.submitted.at(-1).id);
     assert.equal(fixture.submitted.at(-1).parameters.BRANCH, 'accepted');
+    const command = server.commands.get('jenkins');
+    const queued = await command.handler({ rawInput: job + ' queue:' + receipt.queueId });
+    assert.equal(queued.kind, 'success');
+    const queuedCard = JSON.parse(queued.text);
+    assert.equal(queuedCard.queueId, receipt.queueId);
+    assert.equal(queuedCard.state, 'queued');
+    assert.equal(fixture.submitted.length, initial + 1);
     fixture.finish(fixture.submitted.at(-1), 98);
-    const result = await server.commands.get('jenkins').handler({ rawInput: job + ' #98' });
+    const result = await command.handler({ rawInput: job + ' #98' });
     assert.equal(result.kind, 'success');
     assert.equal(JSON.parse(result.text).build.number, 98);
+    const resolved = await command.handler({ rawInput: job + ' queue:' + receipt.queueId });
+    assert.equal(resolved.kind, 'success');
+    assert.equal(JSON.parse(resolved.text).build.number, 98);
+  });
+
+  await t.test('Work confirms the chosen services and follows the same deployment to failure', async () => {
+    const initial = fixture.submitted.length;
+    const tool = server.tools.get('jenkins_start_build');
+    decision = async request => {
+      assert.match(request.reason, /"SERVICE":\["api","worker"\]/);
+      assert.equal(fixture.submitted.length, initial);
+      return 'allowed-once';
+    };
+    const receipt = await tool.execute({ job: deployment, parameters: { SERVICE: ['worker', 'api'] } }, exec());
+    assert.equal(fixture.submitted.length, initial + 1);
+    assert.deepEqual(receipt.services, ['api', 'worker']);
+    const watch = server.tools.get('jenkins_watch_build');
+    const target = { job: deployment, connectionId: receipt.connectionId, queueId: receipt.queueId, waitSeconds: 1 };
+    const queued = await watch.execute(target, exec());
+    assert.equal(queued.state, 'queued');
+    assert.equal(queued.waitTimedOut, true);
+    fixture.finish(fixture.submitted.at(-1), 44, { result: 'FAILURE' }).log = 'Fixture deployment failed during tests';
+    const failed = await watch.execute({ ...target, waitSeconds: 5 }, exec());
+    assert.equal(failed.state, 'failure');
+    assert.equal(failed.build.number, 44);
+    assert.equal(failed.waitTimedOut, false);
+    assert.equal(failed.stages[0].name, 'Test');
+    assert.match(failed.log, /Fixture deployment failed/);
+    assert.equal(fixture.submitted.length, initial + 1);
   });
 
   await t.test('changing credentials invalidates an approval that was already pending', async () => {

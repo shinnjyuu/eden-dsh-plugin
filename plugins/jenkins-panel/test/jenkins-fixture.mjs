@@ -7,9 +7,10 @@ export const folder = 'Release Jobs';
 export const job = folder + '/feature%2Ftest';
 export const lint = 'lint';
 export const unsupported = 'managed-release';
+export const deployment = 'deploy-services-test';
 const context = '/jenkins';
 const branchPath = '/job/Release%20Jobs/job/feature%252Ftest/';
-const paths = new Map([[job, branchPath], [lint, '/job/lint/'], [unsupported, '/job/managed-release/']]);
+const paths = new Map([[job, branchPath], [lint, '/job/lint/'], [unsupported, '/job/managed-release/'], [deployment, '/job/deploy-services-test/']]);
 
 function json(response, status, payload, headers = {}) {
   response.writeHead(status, { 'content-type': 'application/json', ...headers });
@@ -25,6 +26,8 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
   const requests = [];
   const submitted = [];
   let uncertain = false;
+  let configAllowed = true;
+  let queueAllowed = true;
   let useFullLog = false;
   let baseURL;
   let sawCrumb = 0;
@@ -38,6 +41,14 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
   const envDefinition = {
     name: 'TARGET', type: 'ChoiceParameterDefinition', choices: ['test', 'staging'], defaultParameterValue: { value: 'test' },
   };
+  const serviceDefinition = {
+    name: 'SERVICE', _class: 'com.cwctravel.hudson.plugins.extended_choice_parameter.ExtendedChoiceParameterDefinition',
+    type: 'PT_CHECKBOX', description: '服务列表', defaultParameterValue: {},
+  };
+  const servicesOf = attempt => attempt.services.length ? [{ parameters: [
+    { name: 'SERVICE', value: attempt.services.join(',') },
+    { name: 'PASSWORD', value: 'fixture-private-build-value' },
+  ] }] : [];
   const item = fullName => ({
     name: fullName.split('/').at(-1),
     fullName,
@@ -45,6 +56,8 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
     url: baseURL + paths.get(fullName),
     buildable: true,
     _class: 'org.jenkinsci.plugins.workflow.job.WorkflowJob',
+    builds: history(fullName),
+    inQueue: submitted.some(attempt => attempt.job === fullName && queued(attempt)),
   });
   const folderItem = () => ({
     fullName: folder, name: folder, url: baseURL + '/job/Release%20Jobs/',
@@ -56,7 +69,10 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
 
   function finish(attempt, number, { result = 'SUCCESS', building = false } = {}) {
     attempt.number = number;
-    const build = { job: attempt.job, number, queueId: attempt.id, result, building, timestamp: Date.now(), duration: 2400 };
+    const build = {
+      job: attempt.job, number, queueId: attempt.id, result, building,
+      timestamp: Date.now(), duration: 2400, actions: servicesOf(attempt),
+    };
     builds.push(build);
     return build;
   }
@@ -70,13 +86,18 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
     if (!(usingPassword || usingToken)) return json(res, 401, { error: 'invalid fixture login' });
     if (path === '/whoAmI/api/json') return json(res, 200, { authenticated: true, name: account });
     if (path === '/api/json') return json(res, 200, {
-      views: [{ name: 'Team Builds' }], jobs: [folderItem(), item(lint), item(unsupported)],
+      views: [{ name: 'Team Builds' }], jobs: [folderItem(), item(lint), item(unsupported), item(deployment)],
     });
     if (path === '/view/Team%20Builds/api/json') return json(res, 200, { jobs: [item(job)] });
     if (path === '/job/Release%20Jobs/api/json') return json(res, 200, { ...folderItem(), jobs: [item(job)] });
-    if (path === '/queue/api/json') return json(res, 200, {
-      items: submitted.filter(queued).map(attempt => ({ id: attempt.id, reason: 'test executor', why: 'Waiting for executor', task: task(attempt.job) })),
-    });
+    if (path === '/queue/api/json') {
+      if (!queueAllowed) return json(res, 403, {});
+      return json(res, 200, {
+        items: submitted.filter(queued).map(attempt => ({
+          id: attempt.id, why: 'Waiting for executor', task: task(attempt.job), actions: servicesOf(attempt),
+        })),
+      });
+    }
     if (path.startsWith('/queue/item/')) {
       const attempt = submitted.find(entry => path === '/queue/item/' + entry.id + '/api/json' && !entry.purged);
       if (!attempt) return json(res, 404, {});
@@ -84,6 +105,7 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
       return json(res, 200, {
         id: attempt.id, why: 'Waiting for executor', task: task(attempt.job), cancelled: attempt.cancelled === true,
         executable: attempt.number === undefined ? null : { number: attempt.number, url: baseURL + paths.get(attempt.job) + attempt.number + '/' },
+        actions: servicesOf(attempt),
       });
     }
     if (path === '/crumbIssuer/api/json') {
@@ -98,10 +120,23 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
       if (rest === 'api/json') {
         const definitions = fullName === job ? [branchDefinition, retryDefinition, envDefinition] : fullName === unsupported
           ? [{ name: 'CREDENTIAL', type: 'PasswordParameterDefinition', defaultParameterValue: { value: 'fixture-private-default' } }]
-          : [];
+          : fullName === deployment ? [serviceDefinition] : [];
         return json(res, 200, {
           ...item(fullName), property: [{ parameterDefinitions: definitions }], builds: history(fullName),
         });
+      }
+      if (fullName === deployment && rest === 'config.xml') {
+        if (!configAllowed) return json(res, 403, {});
+        res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8' });
+        return res.end(
+          '<?xml version="1.1" encoding="UTF-8"?>'
+          + '<flow-definition><properties><hudson.model.ParametersDefinitionProperty><parameterDefinitions>'
+          + '<com.cwctravel.hudson.plugins.extended__choice__parameter.ExtendedChoiceParameterDefinition>'
+          + '<name>SERVICE</name><type>PT_CHECKBOX</type><value>api,worker,服务三</value>'
+          + '<quoteValue>false</quoteValue><multiSelectDelimiter>,</multiSelectDelimiter>'
+          + '</com.cwctravel.hudson.plugins.extended__choice__parameter.ExtendedChoiceParameterDefinition>'
+          + '</parameterDefinitions></hudson.model.ParametersDefinitionProperty></properties></flow-definition>',
+        );
       }
       if (rest === 'build' || rest === 'buildWithParameters') {
         if (req.method !== 'POST') return json(res, 405, {});
@@ -109,9 +144,10 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
         if (usingPassword && (!crumbs.has(crumb) || req.headers.cookie !== 'JSESSIONID=' + crumb)) return json(res, 403, {});
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
-        const parameters = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString()));
+        const fields = new URLSearchParams(Buffer.concat(chunks).toString());
+        const parameters = Object.fromEntries(fields);
         const attempt = {
-          job: fullName, id: submitted.length + 1, parameters, crumb,
+          job: fullName, id: submitted.length + 1, parameters, crumb, services: fields.getAll('SERVICE'),
           method: rest, submittedAt: Date.now(), mode: usingPassword ? 'password' : 'token',
         };
         submitted.push(attempt);
@@ -145,6 +181,8 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
   baseURL = 'http://127.0.0.1:' + server.address().port + context;
   return {
     baseURL, requests, submitted, finish,
+    denyConfig: () => { configAllowed = false; },
+    denyQueue: () => { queueAllowed = false; },
     crumbCount: () => sawCrumb,
     useFullLog: () => { useFullLog = true; },
     makeUncertain: () => { uncertain = true; },
