@@ -16,22 +16,22 @@
         "en": "Browse, search, and manage ZenTao bugs and stories from Work sessions."
       },
       "author": "方子谦",
-      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/26573a157b98dd49d6ce6d0c01fcd1d0cfd892c7/plugins/zentao-panel/icon.svg",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/af306ddb9bd32b4d723e7a8edab59415f7223298/plugins/zentao-panel/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/zentao-panel"
       },
       "versions": [
         {
-          "version": "1.2.4",
-          "publishTimestamp": 1796089962,
+          "version": "1.3.0",
+          "publishTimestamp": 1796115216,
           "engines": {
             "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "26573a157b98dd49d6ce6d0c01fcd1d0cfd892c7",
+            "commit": "af306ddb9bd32b4d723e7a8edab59415f7223298",
             "path": "plugins/zentao-panel"
           }
         }
@@ -47,25 +47,27 @@
         "zh": "查看 Jenkins 任务、构建和日志，在 Work 中经确认发起构建。",
         "en": "Browse Jenkins jobs, builds, and logs, and trigger builds with confirmation from Work."
       },
+      "author": "神兽",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/jenkins-panel"
       },
       "versions": [
         {
-          "version": "1.0.0",
-          "publishTimestamp": 1796093393,
+          "version": "1.1.0",
+          "publishTimestamp": 1796115216,
           "engines": {
             "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "7e75ba63dadf2855faf328d844cf4706601b64a7",
+            "commit": "af306ddb9bd32b4d723e7a8edab59415f7223298",
             "path": "plugins/jenkins-panel"
           }
         }
-      ]
+      ],
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/af306ddb9bd32b4d723e7a8edab59415f7223298/plugins/jenkins-panel/icon.png"
     }
   ]
 }
