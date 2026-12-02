@@ -4,8 +4,7 @@ on:
   push:
     tags:
       - plugins-bootstrap-v1
-      - plugins-jenkins-panel-v*
-      - plugins-zentao-panel-v*
+      - plugins-*-v*
 
 permissions:
   contents: write

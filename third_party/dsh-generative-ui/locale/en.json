@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Generative UI",
+    "description": "Render interactive cards from model-generated TSX in chat and open them on the canvas."
+  }
+}

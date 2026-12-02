@@ -29,6 +29,8 @@ TypeError: Cannot read properties of undefined (reading 'ReactCurrentDispatcher'
 
 构建产物 `lib/` 一并提交（Git 子目录安装不带构建步骤，与 `plugins/*` 的做法一致）。
 
+`0.2.1-eden.2` 增加中英文插件展示信息。伊甸插件库的发布包包含锁定版本的 `@esm.sh/tsx` 及其许可证，宿主沿用原来的 WASM 加载路径。浏览器端的其他运行库已编入 `lib/client.js`，DSH 和 React 由宿主提供。
+
 ## 验证
 
 - `bun run build` 通过；`bunx tsc --noEmit` 通过。
