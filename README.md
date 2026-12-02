@@ -1,5 +1,15 @@
 # 伊甸插件库
 
+伊甸生产版的默认索引由生产站点提供。禅道和 Jenkins 从同一个生产域名下载 npm 包。 [伊甸生产索引](https://eden.qhpark.org.cn/plugins/index.json)
+
+## 发布伊甸维护的插件
+
+- 首次分发用 `plugins-bootstrap-v1` 标签，将当前禅道和 Jenkins 版本一并打包。
+- 此后提交需要发版的插件和生成物，再为这款插件打 `plugins-zentao-panel-v<版本>` 或 `plugins-jenkins-panel-v<版本>` 标签。GitHub Actions 校验并上传对应的发布包。
+- GitHub 发布产物就绪后，在伊甸主仓库推送对应的 `deploy-plugins-*` 标签。例如 `plugins-jenkins-panel-v1.1.1` 使用 `deploy-plugins-jenkins-panel-v1.1.1`。生产库保留可用的其他包版本。
+
+## Git 索引
+
 伊甸桌面端的「插件 → 发现 → 伊甸插件库」可读取 GitHub 原始索引或 Gitea 镜像索引。镜像索引中的自维护插件从 Gitea 下载。 [GitHub 索引](index.json) [Gitea 索引](index.gitea.json)
 索引记录可安装的插件版本和来源。禅道面板是本仓库采用 Git 子目录分发的示例。 [禅道面板](plugins/zentao-panel/README.md)
 

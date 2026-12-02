@@ -25,6 +25,7 @@ description: 开发、维护和发布伊甸自维护的 DSH 插件。适用于�
 
 ## 构建与发版
 
+- 伊甸生产库的禅道、Jenkins 包按 [发布步骤](../../../README.md#发布伊甸维护的插件) 独立发布。先通过 GitHub Actions 打包，再由伊甸主仓库部署对应标签。首次分发沿用当前已发布的版本。
 - 从两种语言的 `locale/*.json` 提供 `meta.title` 和 `meta.description`，在包清单中登记作者，导出本地 `./icon` 并随包保留图标来源。当前的目录标题与简介使用相同字段，侧栏用简短产品名。
 - 改面板源码、共用组件或图标后，运行 `node scripts/build-panel-clients.mjs`，再用 `--check` 校验两个浏览器入口。Git 子目录安装只带该插件自己的包，把生成的 `client.bundle.js`、本地资源和 Host 文件一并提交。使用 `npm pack --dry-run` 核对内容，再运行插件测试与隔离 Profile 验收。
-- 收到发布指令后升级插件自己的版本，先提交源码与包产物。运行 `node scripts/sync-gitea-index.mjs --pin <目录名> <完整提交 SHA>` 从该提交同步包名、版本、作者、说明、图标和来源。两个索引都验证后再提交目录，最后核对 Gitea 上的固定提交、图标和旧装更新路径。
+- 更新 Git 目录时先提交源码与包产物。运行 `node scripts/sync-gitea-index.mjs --pin <目录名> <完整提交 SHA>` 从该提交同步包名、版本、作者、说明、图标和来源。核对 GitHub 与 Gitea 目录中的固定提交。

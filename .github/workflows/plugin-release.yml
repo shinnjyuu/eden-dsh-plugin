@@ -1,0 +1,38 @@
+name: Package Eden plugin release
+
+on:
+  push:
+    tags:
+      - plugins-bootstrap-v1
+      - plugins-jenkins-panel-v*
+      - plugins-zentao-panel-v*
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test and package
+        run: |
+          set -euo pipefail
+          node scripts/package-eden-release.mjs "$GITHUB_REF_NAME" "$RUNNER_TEMP/packages"
+          cd "$RUNNER_TEMP"
+          tar -czf eden-plugins.tar.gz -C packages .
+          sha256sum eden-plugins.tar.gz > eden-plugins.tar.gz.sha256
+      - name: Attach the packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release create "$GITHUB_REF_NAME" eden-plugins.tar.gz eden-plugins.tar.gz.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes "Source commit $GITHUB_SHA"
