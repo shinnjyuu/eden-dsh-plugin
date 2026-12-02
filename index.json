@@ -99,6 +99,32 @@
           }
         }
       ]
+    },
+    {
+      "name": "skillhub-plugin",
+      "title": {
+        "zh": "SkillHub 技能广场",
+        "en": "SkillHub"
+      },
+      "description": {
+        "zh": "浏览、搜索和安装 SkillHub 的公开技能。",
+        "en": "Browse, search, and install public skills from SkillHub."
+      },
+      "author": "Tencent",
+      "repository": {
+        "url": "https://github.com/Tencent/skillhub",
+        "directory": "dsh-plugin"
+      },
+      "versions": [
+        {
+          "version": "0.2.18",
+          "publishTimestamp": 1795513223,
+          "source": {
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
+          }
+        }
+      ]
     }
   ]
 }
