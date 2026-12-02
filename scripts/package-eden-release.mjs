@@ -12,12 +12,14 @@ const packages = {
   'jenkins-panel': { directory: 'plugins/jenkins-panel', name: '@local/jenkins-panel', panel: true },
   'dsh-generative-ui': {
     directory: 'third_party/dsh-generative-ui', name: 'dsh-generative-ui',
+    notices: ['./NOTICE'],
     runtime: {
       name: '@esm.sh/tsx', version: '1.5.3',
       integrity: 'sha512-e7lKBLOQs++KoMEyuh/eDnZ6I97iQ4ZE89Et7SpZKkUo1bsOJRJwbyfXk6zG7RBaN5vJeKIObbddgjNlRLhjPw==',
       files: ['pkg/tsx_bg.wasm', 'LICENSE'],
     },
   },
+  'skillhub-panel': { directory: 'plugins/skillhub-panel', name: '@local/skillhub-panel' },
 };
 const [tag, output] = process.argv.slice(2);
 const release = /^plugins-([a-z0-9]+(?:-[a-z0-9]+)*)-v(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/.exec(tag ?? '');
@@ -80,15 +82,17 @@ try {
     const clientEntry = entry(manifest.exports?.['./client']);
     const required = [hostEntry, clientEntry, manifest.dsh.bundle.patch, './locale/zh.json', './locale/en.json', './LICENSE'];
     assert.ok(hostEntry && clientEntry);
-    if (recipe.panel) {
+    if (recipe.panel || manifest.scripts?.test) {
       execFileSync(npm, [...npmArgs, 'test'], { cwd: source, stdio: 'inherit' });
+    }
+    if (recipe.panel) {
       cpSync(join(root, 'LICENSE'), join(packageDirectory, 'LICENSE'), { force: false });
       required.push('./icon.png', './ICON-NOTICE.md');
     } else {
       for (const file of [hostEntry, clientEntry]) {
         execFileSync(process.execPath, ['--check', join(source, file)], { stdio: 'inherit' });
       }
-      required.push('./NOTICE', './PATCHES.md', './UPSTREAM.json');
+      required.push('./PATCHES.md', './UPSTREAM.json', ...(recipe.notices ?? []));
     }
     if (recipe.runtime) {
       bundleRuntime(source, packageDirectory, staging, recipe.runtime);
