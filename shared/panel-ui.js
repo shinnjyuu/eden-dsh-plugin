@@ -105,7 +105,7 @@ function createPanelUI(React, primitives, iconSource) {
     );
   }
 
-  function PanelHeader({ t, title, subtitle, state, onConnect, refreshLabel, onRefresh, refreshing = false }) {
+  function PanelHeader({ t, title, subtitle, state, onConnect, refreshLabel, onRefresh, refreshing = false, extra = null }) {
     const { status, connection } = state;
     const name = connection?.account ?? connection?.username;
     return h(React.Fragment, null,
@@ -120,6 +120,7 @@ function createPanelUI(React, primitives, iconSource) {
                 h(StateDot, { state: status === 'ready' ? 'done' : status === 'error' ? 'error' : 'warning' }),
                 status === 'ready' && name ? name : t('service.' + status))
             : null,
+          extra,
           h(Button, { variant: 'outline', size: 'sm', onClick: onConnect, disabled: status === 'checking' }, t('service.connect')),
           onRefresh && status === 'ready'
             ? h(Button, { variant: 'outline', size: 'sm', onClick: onRefresh, disabled: refreshing }, refreshLabel)

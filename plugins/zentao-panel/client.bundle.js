@@ -112,7 +112,7 @@ window.__ModuleLoader__.load({
         );
       }
 
-      function PanelHeader({ t, title, subtitle, state, onConnect, refreshLabel, onRefresh, refreshing = false }) {
+      function PanelHeader({ t, title, subtitle, state, onConnect, refreshLabel, onRefresh, refreshing = false, extra = null }) {
         const { status, connection } = state;
         const name = connection?.account ?? connection?.username;
         return h(React.Fragment, null,
@@ -127,6 +127,7 @@ window.__ModuleLoader__.load({
                     h(StateDot, { state: status === 'ready' ? 'done' : status === 'error' ? 'error' : 'warning' }),
                     status === 'ready' && name ? name : t('service.' + status))
                 : null,
+              extra,
               h(Button, { variant: 'outline', size: 'sm', onClick: onConnect, disabled: status === 'checking' }, t('service.connect')),
               onRefresh && status === 'ready'
                 ? h(Button, { variant: 'outline', size: 'sm', onClick: onRefresh, disabled: refreshing }, refreshLabel)
@@ -245,6 +246,30 @@ window.__ModuleLoader__.load({
       };
     })();
 
+    /**
+     * In-page channel for story drafts pushed from chat tool cards. A draft
+     * survives until the panel mounts, so clicking a card while the panel is
+     * closed still lands on a prefilled form.
+     */
+    const draftChannel = (() => {
+      let pending = null;
+      const listeners = new Set();
+      return {
+        request(draft) {
+          pending = draft;
+          for (const listener of listeners) {
+            try { listener(draft); } catch { /* one bad listener must not break others */ }
+          }
+        },
+        peek() { return pending; },
+        clear() { pending = null; },
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      };
+    })();
+
     const zh = {
       ...panel.words.zh,
       'panel.label': '禅道',
@@ -264,6 +289,24 @@ window.__ModuleLoader__.load({
       'filter.mine.off': '仅我的（{count}）',
       'card.bug': 'Bug',
       'card.story': '需求',
+      'card.draft': '需求草稿',
+      'help.open': '使用说明',
+      'help.title': '禅道面板使用说明',
+      'help.close': '关闭',
+      'help.connect.title': '连接禅道',
+      'help.connect.body': '右上角「连接」填写服务器地址、账号、密码。\n要提需求或操作工单，请在连接设置中勾选「允许写操作」。',
+      'help.browse.title': '浏览与筛选',
+      'help.browse.body': '「类型」切换 Bug / 研发需求；「产品」可选单个产品或全部产品。\n范围（未关闭/全部）、「仅我的」、搜索编号或标题可组合过滤。\n点击列表行查看详情：状态字段、描述、验收标准、附件与历史记录。',
+      'help.create.title': '提需求（三种方式）',
+      'help.create.body': '① 面板：需求列表头点「提需求」，手动填写后保存（可存草稿）。\n② 对话草稿：在对话里描述需求，Agent 生成草稿卡，点「在面板中预填」检查后保存。\n③ 对话创建：让 Agent 直接创建，审批卡确认后写入禅道。\n评审人默认为产品配置的评审人，勾选「不需要评审」可跳过；附件请在创建后到禅道网页端补充（详情页有「在禅道中打开」）。',
+      'help.actions.title': '工单操作',
+      'help.actions.body': '详情底部操作栏：指派、解决（仅 Bug）、关闭、激活、备注。\n所有写操作需开启「允许写操作」；每次操作后自动回读确认。',
+      'help.chat.title': '与对话联动',
+      'help.chat.body': '详情页「发送到对话」复制 /zentao 命令到输入框。\n对话中的工单卡片点「在面板中打开」可跳回面板定位记录。',
+      'help.commands.title': '斜杠命令',
+      'help.commands.body': '/zentao <编号>：查看 Bug 或需求\n/zentao bug <编号> 或 /zentao story <编号>：指定类型查看\n/zentao-mine：汇总我名下未完成的 Bug 与需求\n/zentao-help：显示本说明',
+      'help.tips.title': '小提示',
+      'help.tips.body': '描述与验收标准按纯文本段落保存。\n优先级、类别等留空使用默认值（优先级 3、类别功能）。\n创建后详情会自动回读校验，未生效会明确报错。',
       'card.total': '共 {total} 条',
       'card.openInPanel': '在面板中打开',
       'card.openFailed': '面板打开失败，请从侧栏打开禅道后重试。',
@@ -457,6 +500,7 @@ window.__ModuleLoader__.load({
       'create.cancel': '取消',
       'create.hint': '描述与验收标准按纯文本段落保存；暂不支持上传附件和图片，可在创建后到禅道网页端补充。',
       'create.writesDisabled': '写操作未开启，请在「连接」设置中开启后提需求',
+      'create.prefill': '在面板中预填',
       'detail.openInZenTao': '在禅道中打开',
     };
 
@@ -479,6 +523,24 @@ window.__ModuleLoader__.load({
       'filter.mine.off': 'Mine only ({count})',
       'card.bug': 'Bug',
       'card.story': 'Story',
+      'card.draft': 'Story draft',
+      'help.open': 'Help',
+      'help.title': 'ZenTao panel guide',
+      'help.close': 'Close',
+      'help.connect.title': 'Connect to ZenTao',
+      'help.connect.body': 'Click "Connect" (top right) and fill in the server URL, account, and password.\nTick "Allow write actions" in the connect dialog to create stories or update records.',
+      'help.browse.title': 'Browse & filter',
+      'help.browse.body': 'Switch between Bugs and Stories with "Type"; pick one product or all products.\nCombine scope (unclosed/all), "mine only", and id/title search.\nClick a row for details: fields, description, acceptance criteria, attachments, and history.',
+      'help.create.title': 'Create a story (three ways)',
+      'help.create.body': '1. Panel: click "New story" above the story list, fill the form, and save (drafts supported).\n2. Chat draft: describe the story in chat; the agent returns a draft card — click "Prefill in panel", review, and save.\n3. Chat creation: ask the agent to create it directly; confirm on the approval card.\nReviewers default to the configured product reviewers; tick "No review needed" to skip. Attachments: add them in the ZenTao web UI afterwards (see "Open in ZenTao" on the detail pane).',
+      'help.actions.title': 'Record actions',
+      'help.actions.body': 'Action bar at the bottom of the detail pane: assign, resolve (bugs), close, activate, comment.\nAll writes require "Allow write actions"; every action is verified by reading back.',
+      'help.chat.title': 'Chat integration',
+      'help.chat.body': '"Send to chat" on the detail pane copies a /zentao command into the composer.\nClick "Open in panel" on any chat card to jump back to the record.',
+      'help.commands.title': 'Slash commands',
+      'help.commands.body': '/zentao <id>: look up a bug or story\n/zentao bug <id> or /zentao story <id>: specific type\n/zentao-mine: my unfinished bugs and stories\n/zentao-help: show this guide',
+      'help.tips.title': 'Tips',
+      'help.tips.body': 'Description and acceptance criteria are saved as plain-text paragraphs.\nEmpty fields use defaults (priority 3, category feature).\nEvery creation is verified by reading back; failures are reported explicitly.',
       'card.total': '{total} records',
       'card.openInPanel': 'Open in panel',
       'card.openFailed': 'Could not open the panel. Open ZenTao in the sidebar and retry.',
@@ -670,6 +732,7 @@ window.__ModuleLoader__.load({
       'create.cancel': 'Cancel',
       'create.hint': 'Description and acceptance criteria are saved as plain-text paragraphs. Attachments are not supported here; add them in the ZenTao web UI after creating.',
       'create.writesDisabled': 'Writes are disabled — enable them in the Connect dialog to create stories',
+      'create.prefill': 'Prefill in panel',
       'detail.openInZenTao': 'Open in ZenTao',
     };
 
@@ -829,6 +892,24 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** Shared help sections; rendered in the panel dialog and the /zentao-help card. */
+    const HELP_SECTIONS = ['connect', 'browse', 'create', 'actions', 'chat', 'commands', 'tips'];
+    function HelpContent({ t }) {
+      return h('div', { className: 'zentao-help' },
+        HELP_SECTIONS.map(section => h('section', { key: section, className: 'zentao-help-section' },
+          h('h3', { className: 'zentao-help-heading' }, t(`help.${section}.title`)),
+          h('ul', { className: 'zentao-help-list' },
+            t(`help.${section}.body`).split('\n').map((line, index) => h('li', { key: index }, line))))));
+    }
+
+    function HelpDialog({ t, onClose }) {
+      return h(Modal, {
+        open: true, title: t('help.title'), closeLabel: t('help.close'), onClose,
+        className: 'eden-service-dialog zentao-help-dialog',
+        footer: h(Button, { variant: 'outline', onClick: onClose }, t('help.close')),
+      }, h(HelpContent, { t }));
+    }
+
     /** Connection settings dialog: server URL, account, password, write switch. */
     function ConnectionDialog({ t, status, needsAuth, message, onClose, onSaved }) {
       const [baseURL, setBaseURL] = React.useState(status?.baseURL ?? '');
@@ -882,8 +963,11 @@ window.__ModuleLoader__.load({
      * changes and cancel on the way out; reviewers default to the product's
      * configured list.
      */
-    function CreateStoryDialog({ t, products, productId, onClose, onCreated }) {
-      const [product, setProduct] = React.useState(typeof productId === 'number' ? String(productId) : '');
+    function CreateStoryDialog({ t, products, productId, initial, onClose, onCreated }) {
+      const init = initial ?? {};
+      const [product, setProduct] = React.useState(
+        typeof productId === 'number' ? String(productId)
+          : Number(init.productId) > 0 ? String(init.productId) : '');
       const [options, setOptions] = React.useState(null);
       const [optionsError, setOptionsError] = React.useState(null);
       const [branch, setBranch] = React.useState('');
@@ -891,17 +975,17 @@ window.__ModuleLoader__.load({
       const [plan, setPlan] = React.useState('');
       const [reviewer, setReviewer] = React.useState([]);
       const [needNotReview, setNeedNotReview] = React.useState(false);
-      const [assignedTo, setAssignedTo] = React.useState('');
-      const [category, setCategory] = React.useState('feature');
-      const [title, setTitle] = React.useState('');
-      const [pri, setPri] = React.useState('3');
-      const [estimate, setEstimate] = React.useState('');
-      const [spec, setSpec] = React.useState('');
-      const [verify, setVerify] = React.useState('');
-      const [source, setSource] = React.useState('');
-      const [sourceNote, setSourceNote] = React.useState('');
-      const [mailto, setMailto] = React.useState([]);
-      const [keywords, setKeywords] = React.useState('');
+      const [assignedTo, setAssignedTo] = React.useState(String(init.assignedTo ?? ''));
+      const [category, setCategory] = React.useState(STORY_CATEGORIES.includes(init.category) ? init.category : 'feature');
+      const [title, setTitle] = React.useState(String(init.title ?? ''));
+      const [pri, setPri] = React.useState(STORY_PRIORITIES.includes(String(init.pri)) ? String(init.pri) : '3');
+      const [estimate, setEstimate] = React.useState(init.estimate != null && init.estimate !== '' ? String(init.estimate) : '');
+      const [spec, setSpec] = React.useState(String(init.spec ?? ''));
+      const [verify, setVerify] = React.useState(String(init.verify ?? ''));
+      const [source, setSource] = React.useState(STORY_SOURCES.includes(init.source) ? init.source : '');
+      const [sourceNote, setSourceNote] = React.useState(String(init.sourceNote ?? ''));
+      const [mailto, setMailto] = React.useState(Array.isArray(init.mailto) ? init.mailto : []);
+      const [keywords, setKeywords] = React.useState(String(init.keywords ?? ''));
       const [busy, setBusy] = React.useState(false);
       const [error, setError] = React.useState(null);
 
@@ -911,15 +995,19 @@ window.__ModuleLoader__.load({
         setBranch('');
         setModule('');
         setPlan('');
-        setReviewer([]);
-        setNeedNotReview(false);
+        setReviewer(Array.isArray(init.reviewer) ? [...init.reviewer] : []);
+        setNeedNotReview(init.needNotReview === true);
         if (!product) return undefined;
         const request = new AbortController();
         api('storyFormOptions', { productId: Number(product) }, request.signal).then(payload => {
           if (request.signal.aborted) return;
           setOptions(payload);
-          setReviewer(payload.defaultReviewers ?? []);
+          setReviewer(Array.isArray(init.reviewer) && init.reviewer.length > 0
+            ? [...init.reviewer]
+            : (payload.defaultReviewers ?? []));
           if ((payload.branches ?? []).length > 0) setBranch(String(payload.branches[0].id));
+          if (init.module != null && (payload.modules ?? []).some(item => String(item.id) === String(init.module))) setModule(String(init.module));
+          if (init.plan != null && (payload.plans ?? []).some(item => String(item.id) === String(init.plan))) setPlan(String(init.plan));
         }, err => {
           if (!request.signal.aborted) setOptionsError(err);
         });
@@ -1369,6 +1457,8 @@ window.__ModuleLoader__.load({
       const [detailRefresh, setDetailRefresh] = React.useState(0);
       const [historyDirectory, setHistoryDirectory] = React.useState(null);
       const [createOpen, setCreateOpen] = React.useState(false);
+      const [createDraft, setCreateDraft] = React.useState(null);
+      const [showHelp, setShowHelp] = React.useState(false);
       const recordsRequest = React.useRef(null);
 
       const configured = state.status === 'ready';
@@ -1411,6 +1501,23 @@ window.__ModuleLoader__.load({
         const pending = focusChannel.peek();
         if (pending !== null) { reveal(pending); focusChannel.clear(); }
         return focusChannel.subscribe((target) => { reveal(target); focusChannel.clear(); });
+      }, []);
+
+      // Reveal a story draft pushed from a chat tool card: switch to stories,
+      // target the draft's product, and open the create dialog prefilled.
+      React.useEffect(() => {
+        const openDraft = (draft) => {
+          if (!draft) return;
+          setEntity('stories');
+          setProductId(Number(draft.productId) > 0 ? Number(draft.productId) : 'all');
+          setSelectedId(null);
+          setDetailOpen(false);
+          setCreateDraft(draft);
+          setCreateOpen(true);
+        };
+        const pending = draftChannel.peek();
+        if (pending !== null) { openDraft(pending); draftChannel.clear(); }
+        return draftChannel.subscribe(draft => { openDraft(draft); draftChannel.clear(); });
       }, []);
 
       // Scroll the highlighted row into view once the record list contains it;
@@ -1473,6 +1580,7 @@ window.__ModuleLoader__.load({
       // the list reloads around it.
       const onStoryCreated = story => {
         setCreateOpen(false);
+        setCreateDraft(null);
         setSelectedId(Number(story.id));
         setDetailOpen(true);
         loadRecords();
@@ -1526,7 +1634,9 @@ window.__ModuleLoader__.load({
           t, title: t('title'), subtitle: t('subtitle'), state, onConnect: manager.show,
           onRefresh: () => { loadRecords(); setDetailRefresh(value => value + 1); },
           refreshLabel: loading ? t('refreshing') : t('refresh'), refreshing: loading,
+          extra: h(Button, { variant: 'ghost', size: 'sm', onClick: () => setShowHelp(true) }, t('help.open')),
         }),
+        showHelp ? h(HelpDialog, { t, onClose: () => setShowHelp(false) }) : null,
         manager.open
           ? h(ConnectionDialog, {
               t, status: connection, onClose: manager.close, onSaved: onConnectionSaved,
@@ -1535,8 +1645,8 @@ window.__ModuleLoader__.load({
           : null,
         createOpen
           ? h(CreateStoryDialog, {
-              t, products, productId: typeof productId === 'number' ? productId : null,
-              onClose: () => setCreateOpen(false), onCreated: onStoryCreated,
+              t, products, productId: typeof productId === 'number' ? productId : null, initial: createDraft,
+              onClose: () => { setCreateOpen(false); setCreateDraft(null); }, onCreated: onStoryCreated,
             })
           : null,
         h(panel.ConnectionState, {
@@ -1676,6 +1786,7 @@ window.__ModuleLoader__.load({
         const validRecord = (record) => record && Number.isSafeInteger(Number(record.id))
           && Number(record.id) > 0 && typeof record.title === 'string';
         if (data?.format === 'zentao.command' && data.version === 1) {
+          if (data.view === 'help') return { state: 'ready', data };
           if (data.view === 'record' && ['bug', 'story'].includes(data.entity) && validRecord(data.record)) {
             return { state: 'ready', data };
           }
@@ -1810,13 +1921,14 @@ window.__ModuleLoader__.load({
         h(PanelStyles),
         h('header', { className: 'zentao-card-head' },
           h('span', { className: 'zentao-card-brand' }, t('panel.label')),
-          h('strong', { className: 'zentao-command-title' }, t(node?.name === 'zentao-mine' ? 'command.mine' : 'command.record')),
+          h('strong', { className: 'zentao-command-title' }, t(node?.name === 'zentao-mine' ? 'command.mine' : node?.name === 'zentao-help' ? 'help.title' : 'command.record')),
           h('span', { className: 'zentao-card-dim' }, `/${node?.name ?? 'zentao'}`)),
         model.state === 'pending' ? h('p', { role: 'status', className: 'zentao-card-dim' }, t('list.loading')) : null,
         model.state === 'error' ? h('p', { role: 'alert', className: 'zentao-card-error' }, model.text || t('command.failed')) : null,
         model.state === 'fallback' ? h('div', null,
           h('p', { className: 'zentao-card-dim' }, t('command.fallback')),
           h('pre', { className: 'zentao-command-fallback' }, model.text)) : null,
+        model.state === 'ready' && data.view === 'help' ? h(HelpContent, { t }) : null,
         model.state === 'ready' && data.view === 'mine' ? h('div', { className: 'zentao-command-body' },
           h('p', { className: 'zentao-card-dim' }, `${data.account} · ${t('command.scope')}`),
           (Array.isArray(data.warnings) ? data.warnings : []).map((message, index) =>
@@ -1833,9 +1945,9 @@ window.__ModuleLoader__.load({
 
     /** Chat-side card for the ZenTao read tools; replaces the raw JSON row. */
     function ZentaoToolCard(props) {
-      const { t, toolName, phase, block, openRecord } = props;
+      const { t, toolName, phase, block, openRecord, openDraft } = props;
       const data = phase === 'result' ? parseToolJson(block) : null;
-      const kindKey = { zentao_bug: 'card.bug', zentao_bugs: 'card.bug', zentao_story: 'card.story', zentao_stories: 'card.story' }[toolName];
+      const kindKey = { zentao_bug: 'card.bug', zentao_bugs: 'card.bug', zentao_story: 'card.story', zentao_stories: 'card.story', zentao_draft_story: 'card.draft', zentao_create_story: 'card.story' }[toolName];
       const totals = data && Array.isArray(data.bugs) ? data.total ?? data.bugs.length
         : data && Array.isArray(data.stories) ? data.total ?? data.stories.length : null;
       const header = h('div', { className: 'zentao-card-head' },
@@ -1859,6 +1971,29 @@ window.__ModuleLoader__.load({
           h('div', { className: 'zentao-card-body' },
             h(CardRecord, { t, entity, record, openRecord }),
             files > 0 ? h('div', { className: 'zentao-card-dim' }, t('card.files', { count: files })) : null,
+          ));
+      }
+
+      if (data.draft) {
+        const draft = data.draft;
+        const notes = Array.isArray(data.notes) ? data.notes : [];
+        const summary = String(draft.spec ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+        return h('div', { className: 'zentao-card' }, header,
+          h('div', { className: 'zentao-card-body' },
+            h('div', { className: 'zentao-card-row' },
+              h('div', { className: 'zentao-card-row-main' },
+                h('span', { className: 'zentao-card-row-title' }, draft.title),
+                h('span', { className: 'zentao-card-row-meta' },
+                  draft.productName ? h('span', { className: 'zentao-card-dim' }, `${t('card.product')} ${draft.productName}`) : null,
+                  h('span', { className: 'zentao-card-dim' }, `${t('create.pri')} ${draft.pri ?? '3'}`),
+                  draft.category ? h('span', { className: 'zentao-card-dim' }, t(`create.category.${draft.category}`)) : null),
+                summary ? h('span', { className: 'zentao-card-dim' }, summary) : null),
+              h('button', {
+                type: 'button', className: 'zentao-card-btn',
+                'aria-label': `${t('create.prefill')} ${draft.title}`,
+                onClick: () => openDraft(draft),
+              }, t('create.prefill'))),
+            notes.map((message, index) => h('p', { key: index, className: 'zentao-card-dim' }, message)),
           ));
       }
 
@@ -1935,6 +2070,11 @@ window.__ModuleLoader__.load({
 .zentao-create-grid .zentao-multi { padding: 4px; }
 .zentao-create-hint { margin: 10px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .zentao-create-error { margin: 8px 0 0; font-size: 12px; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
+.zentao-help-dialog.eden-service-dialog { width: min(560px, calc(100vw - 36px)); }
+.zentao-help { display: flex; flex-direction: column; gap: 14px; }
+.zentao-help-section { display: flex; flex-direction: column; gap: 6px; }
+.zentao-help-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.zentao-help-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .zentao-meta-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 20px; }
 .zentao-meta-row { display: flex; gap: 8px; font-size: 13px; }
 .zentao-meta-label { color: var(--dsw-alias-label-secondary); flex: none; }
@@ -2046,17 +2186,26 @@ window.__ModuleLoader__.load({
               throw error;
             }
           },
+          openDraft(draft) {
+            draftChannel.request(draft);
+            try {
+              ctx.layout.selectPanel(PANEL_ID);
+            } catch (error) {
+              draftChannel.clear();
+              throw error;
+            }
+          },
         };
 
         // Slash commands and model tool calls have different dispatch seats.
         // CommandNodeView passes { node: CommandNode }, keyed by node.name.
         ctx.slots.inject('conversation.chat.commandview', function* () {
-          for (const key of ['zentao', 'zentao-mine']) {
+          for (const key of ['zentao', 'zentao-mine', 'zentao-help']) {
             yield ctx.slots.register({ name: 'conversation.chat.commandview', key, locale: NS, inject: () => cardActions }, ZentaoCommandCard);
           }
         });
         ctx.slots.inject('tool.call.toolview', function* () {
-          for (const key of ['zentao_bug', 'zentao_bugs', 'zentao_story', 'zentao_stories']) {
+          for (const key of ['zentao_bug', 'zentao_bugs', 'zentao_story', 'zentao_stories', 'zentao_draft_story', 'zentao_create_story']) {
             yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: NS, inject: () => cardActions }, ZentaoToolCard);
           }
         });
