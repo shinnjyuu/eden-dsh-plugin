@@ -125,6 +125,31 @@
           }
         }
       ]
+    },
+    {
+      "name": "deepseek-harness-intelligent-ui",
+      "title": {
+        "zh": "智能界面",
+        "en": "Intelligent UI"
+      },
+      "description": {
+        "zh": "在对话里生成可交互界面：声明式组件目录加沙箱内流式渲染的 HTML 组件，可对已渲染的界面做增量改写。",
+        "en": "Generative, interactive UI in the chat: a declarative component catalog plus sandboxed streaming HTML widgets, with incremental edits to an already-rendered interface."
+      },
+      "author": "dreamfarer-space",
+      "repository": {
+        "url": "https://github.com/dreamfarer-space/deepseek-harness-intelligent-ui"
+      },
+      "versions": [
+        {
+          "version": "0.2.17",
+          "publishTimestamp": 1795544545,
+          "source": {
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
+          }
+        }
+      ]
     }
   ]
 }
