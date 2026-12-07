@@ -16,22 +16,22 @@
         "en": "Browse, search, and manage ZenTao bugs and stories from Work sessions."
       },
       "author": "方子谦",
-      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/e41914ba83a8d4cb5b9671250e93ebd693e8f924/plugins/zentao-panel/icon.png",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/0bdf4330ee440aa8bbd9d46d40441c6bc544d408/plugins/zentao-panel/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/zentao-panel"
       },
       "versions": [
         {
-          "version": "1.4.0",
-          "publishTimestamp": 1796579380,
+          "version": "1.5.0",
+          "publishTimestamp": 1796651327,
           "engines": {
             "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "e41914ba83a8d4cb5b9671250e93ebd693e8f924",
+            "commit": "0bdf4330ee440aa8bbd9d46d40441c6bc544d408",
             "path": "plugins/zentao-panel"
           }
         }
@@ -48,54 +48,55 @@
         "en": "Browse Jenkins jobs, builds, and logs, and trigger builds with confirmation from Work."
       },
       "author": "神兽",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/0bdf4330ee440aa8bbd9d46d40441c6bc544d408/plugins/jenkins-panel/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/jenkins-panel"
       },
       "versions": [
         {
-          "version": "1.1.0",
-          "publishTimestamp": 1796115216,
+          "version": "1.2.0",
+          "publishTimestamp": 1796651327,
           "engines": {
             "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "af306ddb9bd32b4d723e7a8edab59415f7223298",
+            "commit": "0bdf4330ee440aa8bbd9d46d40441c6bc544d408",
             "path": "plugins/jenkins-panel"
           }
         }
-      ],
-      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/af306ddb9bd32b4d723e7a8edab59415f7223298/plugins/jenkins-panel/icon.png"
+      ]
     },
     {
-      "name": "dsh-generative-ui",
+      "name": "@local/dev-zhoubao",
       "title": {
-        "zh": "生成式界面",
-        "en": "Generative UI"
+        "zh": "周报",
+        "en": "Weekly report"
       },
       "description": {
-        "zh": "模型写 TSX，对话里就地渲染成可交互卡片；也能落成右侧画布面板。",
-        "en": "The agent writes TSX and dsh web renders it live inline in chat, or as a canvas panel."
+        "zh": "查看本周或上周的 GitLab 提交，在 Work 对话中生成开发周报。",
+        "en": "Browse weekly GitLab commits and prepare a report in Work chat."
       },
-      "author": "MindLab Research",
+      "author": "黄悦峰",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/0bdf4330ee440aa8bbd9d46d40441c6bc544d408/plugins/dev-zhoubao/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-        "directory": "third_party/dsh-generative-ui"
+        "directory": "plugins/dev-zhoubao"
       },
       "versions": [
         {
-          "version": "0.2.1-eden.1",
-          "publishTimestamp": 1796117318,
+          "version": "1.0.0",
+          "publishTimestamp": 1796651327,
           "engines": {
             "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "3ca20b30e52bfeff64501d3582e69621f6e97366",
-            "path": "third_party/dsh-generative-ui"
+            "commit": "0bdf4330ee440aa8bbd9d46d40441c6bc544d408",
+            "path": "plugins/dev-zhoubao"
           }
         }
       ]
