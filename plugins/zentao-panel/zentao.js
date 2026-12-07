@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 /** Prefix all proxy routes live under. */
 const ROUTE_PREFIX = '/zentao-api';
@@ -20,7 +21,7 @@ function normalizeBase(input) {
 
 /** Merge one rich-text field's file-read references into an id→info map. */
 function extractRichFiles(map, html) {
-  for (const m of String(html ?? '').matchAll(/(?:\/zentao)?\/file-read-(\d+)\.([A-Za-z0-9]+)/gi)) {
+  for (const m of String(html ?? '').matchAll(/(?:^|[/\x22\x27=\s])file-read-(\d+)\.([A-Za-z0-9]+)/gi)) {
     const id = Number(m[1]);
     if (!map.has(id)) map.set(id, { id, extension: m[2].toLowerCase(), title: null });
   }
@@ -30,8 +31,9 @@ const FLOW_FIELDS = new Set(['assignedTo', 'status', 'stage', 'resolution', 'clo
 
 /** The detail endpoint returns actions beside the record. Keep only what the timeline displays. */
 function recordHistory(actions) {
-  if (!Array.isArray(actions)) return null;
-  return actions.flatMap(entry => {
+  if (!actions || typeof actions !== 'object') return null;
+  if (!Array.isArray(actions) && !Object.keys(actions).every(key => /^\d+$/.test(key))) return null;
+  return Object.values(actions).flatMap(entry => {
     const id = Number(entry?.id);
     if (!Number.isSafeInteger(id) || id < 1) return [];
     const label = value => typeof value === 'string' || typeof value === 'number'
@@ -67,6 +69,7 @@ function recordHistory(actions) {
 class ZenTaoClient {
   constructor() {
     this.base = DEFAULT_BASE;
+    this.lists = new Map();
     this.credentials = null;
     this.tokenPromise = null;
     this.tokenIssuedAt = 0;
@@ -86,7 +89,7 @@ class ZenTaoClient {
       || this.credentials?.password !== nextCredentials.password;
     this.base = base;
     this.credentials = nextCredentials;
-    if (changed) this.invalidateToken();
+    if (changed) { this.invalidateToken(); this.lists.clear(); }
   }
 
   /** Whether usable credentials are configured. */
@@ -102,10 +105,11 @@ class ZenTaoClient {
   /** Ensure credentials and a fresh token; single-flight, invalidate once on 401. */
   async token() {
     if (!this.configured) throw new Error('尚未配置禅道连接：请在面板设置中填写地址、账号和密码');
-    if (this.tokenPromise && Date.now() - this.tokenIssuedAt < this.tokenMaxAgeMs) return this.tokenPromise;
+    if (this.tokenPromise && (!this.tokenIssuedAt || Date.now() - this.tokenIssuedAt < this.tokenMaxAgeMs)) return this.tokenPromise;
+    this.tokenIssuedAt = 0;
     this.tokenPromise = (async () => {
       const response = await fetch(`${this.base}/users/login`, {
-        method: 'POST',
+        method: 'POST', redirect: 'error',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ account: this.credentials.account, password: this.credentials.password }),
         signal: AbortSignal.timeout(15000),
@@ -146,7 +150,7 @@ class ZenTaoClient {
       const token = await this.token();
       const timeout = AbortSignal.timeout(30000);
       const response = await fetch(`${this.base}${path}`, {
-        headers: { token, accept: 'application/json' },
+        redirect: 'error', headers: { token, accept: 'application/json' },
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (response.status === 401 && attempt === 0) {
@@ -169,14 +173,16 @@ class ZenTaoClient {
   }
 
   /** One authenticated JSON write (POST) returning parsed JSON; re-authenticates once on 401. */
-  async postJson(path, body) {
+  async postJson(path, body, ensureCurrent, signal) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const token = await this.token();
+      ensureCurrent();
+      signal?.throwIfAborted();
       const response = await fetch(`${this.base}${path}`, {
         method: 'POST',
-        headers: { token, 'content-type': 'application/json', accept: 'application/json' },
+        redirect: 'error', headers: { token, 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify(body ?? {}),
-        signal: AbortSignal.timeout(30000),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
       });
       if (response.status === 401 && attempt === 0) {
         this.invalidateToken();
@@ -205,7 +211,7 @@ class ZenTaoClient {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const token = await this.token();
       const response = await fetch(`${this.base}${path}`, {
-        headers: { token, accept: '*/*' },
+        redirect: 'error', headers: { token, accept: '*/*' },
         signal: AbortSignal.timeout(60000),
       });
       if (response.status === 401 && attempt === 0) {
@@ -217,10 +223,14 @@ class ZenTaoClient {
         error.status = response.status;
         throw error;
       }
-      const buffer = Buffer.from(await response.arrayBuffer());
-      if (buffer.byteLength > this.maxPayloadBytes) {
-        throw new Error(`附件超过 ${Math.round(this.maxPayloadBytes / 1024 / 1024)}MB 上限，未下载`);
+      const chunks = [];
+      let length = 0;
+      for await (const chunk of response.body ?? []) {
+        length += chunk.byteLength;
+        if (length > this.maxPayloadBytes) throw new Error('附件超过大小上限');
+        chunks.push(chunk);
       }
+      const buffer = Buffer.concat(chunks, length);
       const disposition = String(response.headers.get('content-disposition') ?? '');
       const nameMatch = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
       let fileName = null;
@@ -241,76 +251,100 @@ class ZenTaoClient {
     throw new Error(`禅道文件读取失败：GET ${path} → 401（重新认证后仍失败）`);
   }
 
-  /** Every visible product (paged, up to a sane cap). */
+  async directory(resource, signal) {
+    const rows = [];
+    const keys = new Set();
+    for (let page = 1; page <= 50; page++) {
+      const data = await this.getJson('/' + resource + '?recPerPage=1000&pageID=' + page, signal);
+      const items = data[resource];
+      if (!Array.isArray(items)) throw new Error('禅道未返回可用目录：' + resource);
+      const before = rows.length;
+      for (const item of items) {
+        const key = item.id ?? item.account;
+        if (!keys.has(key)) { keys.add(key); rows.push(item); }
+      }
+      const total = data.pager?.recTotal ?? data.total;
+      if (total != null ? rows.length >= Number(total) : items.length < 1000) return rows;
+      if (before === rows.length) break;
+    }
+    throw new Error('禅道目录分页不完整：' + resource);
+  }
+
+  /** Every visible product in the current account. */
   async products(signal) {
-    const page = await this.getJson('/products?recPerPage=1000&pageID=1', signal);
-    const products = Array.isArray(page.products) ? page.products : [];
+    const products = await this.directory('products', signal);
     return products.map((p) => ({ id: p.id, name: p.name, code: p.code ?? null, status: p.status ?? null, order: p.order ?? null }));
   }
 
-  /** Bugs of one product (browseType: unresolved | all). */
-  async productBugs(productId, browseType = 'unresolved') {
-    const type = browseType === 'all' ? 'all' : 'unresolved';
-    const page = await this.getJson(`/products/${encodeURIComponent(String(productId))}/bugs?browseType=${type}&orderBy=id_desc&recPerPage=1000&pageID=1`);
-    return this.bugList(page);
-  }
-
-  /** Bugs across every visible product, merged newest-first. */
-  async allProductBugs(browseType = 'unresolved') {
-    const type = browseType === 'all' ? 'all' : 'unresolved';
-    const products = await this.products();
-    const pages = await Promise.all(products.map(async (product) => {
-      try {
-        const page = await this.getJson(`/products/${encodeURIComponent(String(product.id))}/bugs?browseType=${type}&orderBy=id_desc&recPerPage=1000&pageID=1`);
-        if (page?.status === 'fail' || !Array.isArray(page.bugs)) throw new Error('Invalid product result');
-        const normalized = this.bugList(page);
-        return { ...normalized, incompleteProductId: Number(page.pager?.recTotal ?? normalized.total) > normalized.bugs.length ? product.id : null };
-      } catch {
-        // Preserve partial results and expose their incompleteness to callers.
-        return { total: 0, bugs: [], failedProductId: product.id };
+  async fetchItems(entity, productId, signal) {
+    const products = productId === undefined || productId === 'all'
+      ? await this.products(signal) : [{ id: Number(productId) }];
+    if (products.some(product => !Number.isSafeInteger(Number(product.id)) || Number(product.id) < 1)) {
+      throw new Error('产品编号无效');
+    }
+    const rows = [];
+    const failedProductIds = [];
+    const incompleteProductIds = [];
+    let next = 0;
+    async function worker(client) {
+      while (next < products.length) {
+        const product = products[next++];
+        const seen = new Set();
+        try {
+          for (let page = 1; page <= 25; page++) {
+            const data = await client.getJson('/products/' + product.id + '/' + entity +
+              '?browseType=all&orderBy=id_desc&recPerPage=200&pageID=' + page, signal);
+            if (!Array.isArray(data[entity]) || data.status === 'fail') throw new Error('产品列表读取失败');
+            const previous = seen.size;
+            for (const item of data[entity]) {
+              if (seen.has(item.id)) continue;
+              seen.add(item.id);
+              const row = entity === 'bugs' ? client.bugSummary(item) : client.storySummary(item);
+              delete row.steps;
+              delete row.description;
+              rows.push({ ...row, product: row.product ?? product.id, productName: product.name ?? null });
+            }
+            const total = data.pager?.recTotal ?? data.total;
+            if (total != null ? seen.size >= Number(total) : data[entity].length < 200) break;
+            if (seen.size === previous || page === 25) { incompleteProductIds.push(product.id); break; }
+          }
+        } catch {
+          signal?.throwIfAborted();
+          failedProductIds.push(product.id);
+        }
       }
-    }));
-    const bugs = pages.flatMap((page) => page.bugs).sort((a, b) => Number(b.id) - Number(a.id));
-    return {
-      total: pages.reduce((sum, page) => sum + Number(page.total), 0), bugs,
-      failedProductIds: pages.flatMap((page) => page.failedProductId == null ? [] : [page.failedProductId]),
-      incompleteProductIds: pages.flatMap((page) => page.incompleteProductId == null ? [] : [page.incompleteProductId]),
-    };
+    }
+    await Promise.all(Array.from({ length: Math.min(4, products.length) }, () => worker(this)));
+    return { rows, failedProductIds, incompleteProductIds };
   }
 
-  /** Stories of one product (browseType: unclosed | all; "unresolved" is a bug-only value). */
-  async productStories(productId, browseType = 'unclosed') {
-    const type = browseType === 'all' ? 'all' : 'unclosed';
-    const page = await this.getJson(`/products/${encodeURIComponent(String(productId))}/stories?browseType=${type}&orderBy=id_desc&recPerPage=1000&pageID=1`);
-    if (page && page.status === 'fail') throw new Error(`禅道请求失败：${page.message ?? '产品不存在'}`);
-    const stories = Array.isArray(page.stories) ? page.stories : [];
-    return {
-      total: page.pager?.recTotal ?? stories.length,
-      stories: stories.map((story) => this.storySummary(story)),
-    };
-  }
-
-  /** Stories across every visible product, merged newest-first. */
-  async allProductStories(browseType = 'unclosed') {
-    const type = browseType === 'all' ? 'all' : 'unclosed';
-    const products = await this.products();
-    const pages = await Promise.all(products.map(async (product) => {
-      try {
-        const page = await this.getJson(`/products/${encodeURIComponent(String(product.id))}/stories?browseType=${type}&orderBy=id_desc&recPerPage=1000&pageID=1`);
-        if (page?.status === 'fail' || !Array.isArray(page.stories)) throw new Error('Invalid product result');
-        const stories = page.stories;
-        const total = Number(page.pager?.recTotal ?? stories.length);
-        return { total, stories: stories.map((story) => this.storySummary(story)), incompleteProductId: total > stories.length ? product.id : null };
-      } catch {
-        return { total: 0, stories: [], failedProductId: product.id };
+  async listItems(entity, { productId, view = 'all', query = '', offset = 0, limit = 200 }, signal) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('分页参数无效');
+    const key = entity + ':' + (productId ?? 'all');
+    let entry = this.lists.get(key);
+    if (!entry || Date.now() - entry.time > 30_000) {
+      const epoch = this.lists;
+      entry = { time: Date.now(), data: await this.fetchItems(entity, productId, signal) };
+      signal?.throwIfAborted();
+      if (this.lists === epoch) {
+        if (epoch.size >= 8) epoch.delete(epoch.keys().next().value);
+        epoch.set(key, entry);
       }
-    }));
-    const stories = pages.flatMap((page) => page.stories).sort((a, b) => Number(b.id) - Number(a.id));
-    return {
-      total: pages.reduce((sum, page) => sum + Number(page.total), 0), stories,
-      failedProductIds: pages.flatMap((page) => page.failedProductId == null ? [] : [page.failedProductId]),
-      incompleteProductIds: pages.flatMap((page) => page.incompleteProductId == null ? [] : [page.incompleteProductId]),
+    }
+    const { rows, failedProductIds, incompleteProductIds } = entry.data;
+    const account = this.credentials.account;
+    const filters = {
+      all: () => true, unclosed: row => row.status !== 'closed',
+      assignedToMe: row => row.status !== 'closed' && row.assignedTo === account,
+      openedByMe: row => row.openedBy === account,
     };
+    if (!Object.hasOwn(filters, view)) throw new Error('未知禅道视图');
+    const counts = Object.fromEntries(Object.entries(filters).map(([key, filter]) => [key, rows.filter(filter).length]));
+    const needle = String(query).trim().toLowerCase().replace(/^#/, '');
+    const matches = rows.filter(row => filters[view](row) &&
+      [row.id, row.title, row.assignedTo, row.productName, row.keywords].join(' ').toLowerCase().includes(needle));
+    matches.sort((a, b) => Number(b.id) - Number(a.id));
+    return { [entity]: matches.slice(offset, offset + limit), total: matches.length, counts, failedProductIds, incompleteProductIds };
   }
 
   /** One story's full detail, with embedded file ids extracted from rich text. */
@@ -322,6 +356,7 @@ class ZenTaoClient {
     for (const field of ['spec', 'verify', 'comment']) {
       if (typeof story[field] === 'string') extractRichFiles(richFiles, story[field]);
     }
+    for (const entry of recordHistory(payload.actions ?? story.actions) ?? []) extractRichFiles(richFiles, entry.comment);
     const attachments = [];
     const files = story.files && typeof story.files === 'object' && !Array.isArray(story.files) ? story.files : {};
     for (const key of Object.keys(files)) {
@@ -352,6 +387,7 @@ class ZenTaoClient {
     for (const field of ['steps', 'description', 'comment', 'result', 'feedback']) {
       if (typeof bug[field] === 'string') extractRichFiles(richFiles, bug[field]);
     }
+    for (const entry of recordHistory(payload.actions ?? bug.actions) ?? []) extractRichFiles(richFiles, entry.comment);
     const attachments = [];
     const files = bug.files && typeof bug.files === 'object' ? bug.files : {};
     for (const key of Object.keys(files)) {
@@ -387,7 +423,9 @@ class ZenTaoClient {
     const account = (value) => (typeof value === 'string' ? value : value?.account ?? null);
     return {
       id: bug.id,
-      product: bug.product ?? null,
+      product: bug.product?.id ?? bug.product ?? null,
+      updated: bug.lastEditedDate || bug.assignedDate || bug.openedDate || null,
+      keywords: bug.keywords ?? null,
       title: bug.title ?? '',
       status: bug.status ?? null,
       severity: bug.severity ?? null,
@@ -399,6 +437,7 @@ class ZenTaoClient {
       openedDate: bug.openedDate ?? null,
       resolution: bug.resolution ?? null,
       closedBy: account(bug.closedBy) ?? null,
+      description: typeof bug.description === 'string' ? bug.description : null,
       steps: typeof bug.steps === 'string' ? bug.steps : null,
     };
   }
@@ -408,7 +447,9 @@ class ZenTaoClient {
     const account = (value) => (typeof value === 'string' ? value : value?.account ?? null);
     return {
       id: story.id,
-      product: story.product ?? null,
+      product: story.product?.id ?? story.product ?? null,
+      updated: story.lastEditedDate || story.assignedDate || story.openedDate || null,
+      keywords: story.keywords ?? null,
       title: story.title ?? '',
       status: story.status ?? null,
       stage: story.stage ?? null,
@@ -426,158 +467,13 @@ class ZenTaoClient {
     };
   }
 
-  /** Normalize one paginated bug-list payload. */
-  bugList(page) {
-    const bugs = Array.isArray(page.bugs) ? page.bugs : [];
-    return {
-      total: page.total ?? bugs.length,
-      bugs: bugs.map((bug) => this.bugSummary(bug)),
-    };
-  }
-
-  // --- Write operations (bug & story) -------------------------------------
-
   /** Visible users for assignment pickers and history labels ({ account, realname }). */
   async users(signal) {
-    const page = await this.getJson('/users?recPerPage=1000&pageID=1', signal);
-    const users = Array.isArray(page.users) ? page.users : [];
+    const users = await this.directory('users', signal);
     return users
       .filter((user) => !user.deleted || user.deleted === '0' || user.deleted === 0)
       .map((user) => ({ account: user.account, realname: user.realname ?? user.account }));
   }
-
-  /** Bug status snapshot before a write, for post-write verification. */
-  async bugSnapshot(bugId) {
-    const payload = await this.getJson(`/bugs/${encodeURIComponent(String(bugId))}`);
-    const bug = payload.bug ?? payload;
-    return { status: bug.status ?? null, assignedTo: bug.assignedTo ?? null, resolution: bug.resolution ?? null, closedReason: bug.closedReason ?? null };
-  }
-
-  /** Story status snapshot before a write. */
-  async storySnapshot(storyId) {
-    const payload = await this.getJson(`/stories/${encodeURIComponent(String(storyId))}`);
-    const story = payload.story ?? payload;
-    return { status: story.status ?? null, stage: story.stage ?? null, assignedTo: story.assignedTo ?? null, closedReason: story.closedReason ?? null };
-  }
-
-  /** Escape one plain-text paragraph into an HTML <p> block for comments. */
-  static commentHtml(text) {
-    const escaped = String(text ?? '')
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    return escaped
-      .split(/\r?\n/)
-      .map((line) => `<p>${line || '<br />'}</p>`)
-      .join('');
-  }
-
-  /** Re-verify one record after a write; throws when the effect did not stick. */
-  async verifyAfter(kind, id, expect) {
-    const snapshot = kind === 'story' ? await this.storySnapshot(id) : await this.bugSnapshot(id);
-    for (const [field, expected] of Object.entries(expect)) {
-      const actual = typeof expected === 'function' ? expected(snapshot[field]) : snapshot[field];
-      if (actual !== true) {
-        throw new Error(`禅道操作已提交但回读未确认（${field} 预期 ${JSON.stringify(expected) ?? ''}，实际 ${JSON.stringify(snapshot[field]) ?? ''}），请刷新后核对`);
-      }
-    }
-    return snapshot;
-  }
-
-  /**
-   * One bug or story write through the shared POST shape. Every write route
-   * on this instance requires the record id as a query parameter as well
-   * (`?bugID=` / `?storyID=`); omitting it fails with "Missing required
-   * parameter" even though the path already carries the id.
-   */
-  async writeRecord(kind, id, action, body) {
-    const table = kind === 'story' ? 'stories' : 'bugs';
-    const key = kind === 'story' ? 'storyID' : 'bugID';
-    const encoded = encodeURIComponent(String(id));
-    const path = action == null
-      ? `/${table}/${encoded}?${key}=${encoded}`
-      : `/${table}/${encoded}/${action}?${key}=${encoded}`;
-    const payload = await this.postJson(path, body);
-    return payload?.[kind] ?? payload;
-  }
-
-  /** Extract an account string from a string-or-object assignedTo value. */
-  static accountOf(value) {
-    return typeof value === 'string' ? value : value?.account ?? null;
-  }
-
-  /**
-   * Assign a bug. Preserves the original mailto list; verifies assignedTo after.
-   */
-  async assignBug(bugId, assignedTo, comment) {
-    const payload = await this.getJson(`/bugs/${encodeURIComponent(String(bugId))}`);
-    const bug = payload.bug ?? payload;
-    const mailto = Array.isArray(bug.mailto)
-      ? bug.mailto
-      : typeof bug.mailto === 'string' && bug.mailto ? bug.mailto.split(/[,\s]+/).filter(Boolean) : [];
-    const body = { assignedTo, mailto };
-    if (comment) body.comment = ZenTaoClient.commentHtml(comment);
-    await this.writeRecord('bug', bugId, 'assignTo', body);
-    return this.verifyAfter('bug', bugId, { assignedTo: (v) => ZenTaoClient.accountOf(v) === assignedTo });
-  }
-
-  /** Resolve a bug (status → resolved). Verifies status+resolution after. */
-  async resolveBug(bugId, { resolution = 'fixed', resolvedBuild = 'trunk', duplicateBug, comment } = {}) {
-    const body = { resolution, resolvedBuild };
-    if (resolution === 'duplicate') {
-      const dup = Number(duplicateBug);
-      if (!Number.isInteger(dup) || dup <= 0) throw new Error('duplicate 解决方案需要填写重复 Bug 编号');
-      body.duplicateBug = dup;
-    }
-    if (comment) body.comment = ZenTaoClient.commentHtml(comment);
-    await this.writeRecord('bug', bugId, 'resolve', body);
-    return this.verifyAfter('bug', bugId, {
-      status: (v) => v === 'resolved',
-      resolution: (v) => v === resolution,
-    });
-  }
-
-  /** Close a bug (status → closed). Verifies status after. */
-  async closeBug(bugId, comment) {
-    const body = comment ? { comment: ZenTaoClient.commentHtml(comment) } : {};
-    await this.writeRecord('bug', bugId, 'close', body);
-    return this.verifyAfter('bug', bugId, { status: (v) => v === 'closed' });
-  }
-
-  /** Activate a resolved/closed bug (status → active). Verifies status after. */
-  async activateBug(bugId, { assignedTo, comment } = {}) {
-    // The model requires a non-empty openedBuild on activation.
-    const body = { openedBuild: 'trunk' };
-    if (assignedTo) body.assignedTo = assignedTo;
-    if (comment) body.comment = ZenTaoClient.commentHtml(comment);
-    await this.writeRecord('bug', bugId, 'activate', body);
-    return this.verifyAfter('bug', bugId, { status: (v) => v === 'active' });
-  }
-
-  /**
-   * Append a comment to a bug or story. This instance's REST v2 has no
-   * dedicated comment endpoint (`/comment` routes return 403), so the comment
-   * rides along a re-assignment that keeps the current assignee unchanged;
-   * ZenTao records it as an "Assigned" action carrying the comment.
-   */
-  async addComment(kind, id, comment) {
-    const text = String(comment ?? '').trim();
-    if (!text) throw new Error('备注内容不能为空');
-    const detail = kind === 'story' ? await this.storySnapshot(id) : await this.bugSnapshot(id);
-    const current = ZenTaoClient.accountOf(detail.assignedTo);
-    if (!current) throw new Error('该记录当前没有负责人，无法附加备注；请先指派');
-    if (kind === 'story') {
-      await this.writeRecord('story', id, 'assignTo', { assignedTo: current, comment: ZenTaoClient.commentHtml(text) });
-    } else {
-      const payload = await this.getJson(`/bugs/${encodeURIComponent(String(id))}`);
-      const bug = payload.bug ?? payload;
-      const mailto = Array.isArray(bug.mailto)
-        ? bug.mailto
-        : typeof bug.mailto === 'string' && bug.mailto ? bug.mailto.split(/[,\s]+/).filter(Boolean) : [];
-      await this.writeRecord('bug', id, 'assignTo', { assignedTo: current, mailto, comment: ZenTaoClient.commentHtml(text) });
-    }
-    return true;
-  }
-
-  // --- Story creation -----------------------------------------------------
 
   /** Module tree of one product's stories, flattened to picker options labelled "父 / 子". */
   async storyModules(productId, signal) {
@@ -609,7 +505,10 @@ class ZenTaoClient {
   /** Reviewer accounts and branches of one product, both needed by the create form. */
   async productMeta(productId, signal) {
     const payload = await this.getJson(`/products/${encodeURIComponent(String(productId))}`, signal);
-    const product = payload?.product ?? {};
+    const product = payload?.product ?? payload;
+    if (!product?.name || (product.id != null && Number(product.id) !== productId)) {
+      throw new Error('无法核对所选产品，请先用 zentao_products 查询产品编号');
+    }
     const reviewers = Array.isArray(payload?.reviewers)
       ? payload.reviewers.map((item) => (typeof item === 'string' ? item : item?.account)).filter(Boolean)
       : String(product.reviewer ?? '').split(',').map((item) => item.trim()).filter(Boolean);
@@ -645,7 +544,7 @@ class ZenTaoClient {
    * from the `modules`/`plans` arrays, so both forms are sent. The new record
    * is read back and checked against what was submitted.
    */
-  async createStory(productId, fields) {
+  async createStory(productId, fields, ensureCurrent, signal) {
     const body = {
       product: Number(productId),
       title: String(fields.title ?? '').trim(),
@@ -676,40 +575,91 @@ class ZenTaoClient {
     if (fields.spec) body.spec = ZenTaoClient.commentHtml(fields.spec);
     if (fields.verify) body.verify = ZenTaoClient.commentHtml(fields.verify);
 
-    const payload = await this.postJson(`/story/create?productID=${encodeURIComponent(String(productId))}`, body);
+    const payload = await this.postJson(`/story/create?productID=${encodeURIComponent(String(productId))}`, body, ensureCurrent, signal);
+    this.lists = new Map();
     const storyId = Number(payload?.id ?? payload?.storyID ?? payload?.story?.id);
     if (!Number.isInteger(storyId) || storyId <= 0) {
-      throw new Error('禅道已受理但未返回需求编号，请在禅道中核对');
+      throw new Error('禅道未返回需求编号，请先在产品中核对提交结果');
     }
-    const detail = await this.story(storyId);
-    if (Number(detail.story.product) !== Number(productId) || !ZenTaoClient.sameText(detail.story.title, body.title)) {
+    const detail = await this.story(storyId).catch(() => {
+      throw new Error('已提交需求 #' + storyId + '，回读失败，请先核对该编号');
+    });
+    if (Number(detail.story.id) !== storyId || Number(detail.story.product) !== Number(productId) || !ZenTaoClient.sameText(detail.story.title, body.title)) {
       throw new Error(`禅道返回的需求 #${storyId} 与提交内容不一致，请在禅道中核对`);
     }
     return detail;
   }
 
-  /** Assign a story to an account. Verifies assignedTo after. */
-  async assignStory(storyId, assignedTo, comment) {
-    const body = { assignedTo };
-    if (comment) body.comment = ZenTaoClient.commentHtml(comment);
-    await this.writeRecord('story', storyId, 'assignTo', body);
-    return this.verifyAfter('story', storyId, { assignedTo: (v) => ZenTaoClient.accountOf(v) === assignedTo });
+
+  static commentHtml(text) {
+    const escaped = String(text ?? '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return escaped
+      .split(/\r?\n/)
+      .map((line) => `<p>${line || '<br />'}</p>`)
+      .join('');
   }
 
-  /** Close a story (status → closed). Verifies status after. */
-  async closeStory(storyId, { closedReason = 'done', comment } = {}) {
-    const body = { closedReason, comment: comment ? ZenTaoClient.commentHtml(comment) : undefined };
-    await this.writeRecord('story', storyId, 'close', body);
-    return this.verifyAfter('story', storyId, { status: (v) => v === 'closed' });
+  async handoffImage(id, picture, files, ensureCurrent, signal) {
+    const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[picture.mediaType];
+    if (!extension || !picture.data.length || picture.data.length > this.maxPayloadBytes) throw new Error('不支持此截图格式或大小');
+    const hash = createHash('sha256').update(picture.data).digest('hex');
+    const name = 'handoff-' + hash + '.' + extension;
+    const findFile = entries => Object.entries(entries ?? {}).find(([, f]) => (f.title ?? f.name) === name)?.[0];
+    let fileId = findFile(files);
+    if (!fileId) {
+      const form = new FormData();
+      form.set('objectType', 'bug');
+      form.set('objectID', String(id));
+      form.set('file', new Blob([picture.data], { type: picture.mediaType }), name);
+      const token = await this.token();
+      ensureCurrent();
+      const timeout = AbortSignal.timeout(30_000);
+      try {
+        const response = await fetch(this.base + '/files', { method: 'POST', headers: { token },
+          redirect: 'error', body: form, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+        await response.body?.cancel();
+        if (!response.ok) throw new Error('截图上传响应异常');
+      } catch { signal?.throwIfAborted(); } // Reconcile by its unique content-derived filename.
+      const saved = await this.getJson('/bugs/' + id, signal);
+      fileId = findFile((saved.bug ?? saved).files);
+    }
+    if (!/^\d+$/.test(fileId ?? '')) throw new Error('未确认上传结果，请检查 Bug 附件 ' + name);
+    const meta = await this.fileMeta(fileId);
+    if (meta.objectType !== 'bug' || Number(meta.objectID) !== id) throw new Error('截图归属核验失败：' + fileId);
+    const preview = await this.getBinary('/files/' + fileId + '/preview?fileID=' + fileId);
+    if (!preview.bytes.equals(Buffer.from(picture.data))) throw new Error('截图原图核验失败：' + fileId);
+    const src = new URL('file-read-' + fileId + '.' + extension, this.displayBase + '/').href;
+    return { fileId, html: '<p><img src="' + src.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '" alt="交接截图" /></p>' };
   }
 
-  /** Activate a closed story (status → active). Verifies status after. */
-  async activateStory(storyId, { assignedTo, comment } = {}) {
-    const body = {};
-    if (assignedTo) body.assignedTo = assignedTo;
-    if (comment) body.comment = ZenTaoClient.commentHtml(comment);
-    await this.writeRecord('story', storyId, 'activate', body);
-    return this.verifyAfter('story', storyId, { status: (v) => v === 'active' });
+  async assignBugWithNote(id, assignedTo, note, ensureCurrent, signal, pictures = []) {
+    const path = '/bugs/' + id;
+    const before = await this.getJson(path, signal);
+    const bug = before.bug ?? before;
+    const previous = recordHistory(before.actions ?? bug.actions);
+    if (Number(bug.id) !== id || !previous) throw new Error('无法核对原记录及备注');
+    const mailto = Array.isArray(bug.mailto) ? bug.mailto : String(bug.mailto ?? '').split(/[,\s]+/).filter(Boolean);
+    const images = [];
+    for (const picture of pictures) images.push(await this.handoffImage(id, picture, bug.files, ensureCurrent, signal));
+    const comment = ZenTaoClient.commentHtml(note) + images.map(image => image.html).join('');
+    ensureCurrent();
+    signal?.throwIfAborted();
+    let writeError;
+    try { await this.postJson(path + '/assignTo?bugID=' + id, { assignedTo, mailto, comment }, ensureCurrent, signal); }
+    catch (error) { writeError = error; }
+    // Reconcile even an ambiguous POST. Never repeat a note on a timeout.
+    this.lists = new Map();
+    const after = await this.getJson(path);
+    const saved = after.bug ?? after;
+    const action = recordHistory(after.actions ?? saved.actions)?.find(entry =>
+      !previous.some(old => old.id === entry.id) && entry.comment === comment);
+    const unchanged = ['id', 'title', 'steps', 'status', 'resolution', 'resolvedBy', 'resolvedDate', 'closedBy', 'closedDate', 'mailto']
+      .every(field => isDeepStrictEqual(saved[field], bug[field]));
+    if (!unchanged || !action || (saved.assignedTo?.account ?? saved.assignedTo) !== assignedTo) {
+      throw new Error('回读未能确认完整备注、负责人或原记录状态，请检查工单后再操作。' + (writeError ? ' 写入响应异常。' : ''));
+    }
+    return { id, assignedTo, status: saved.status, fileIds: images.map(image => image.fileId), actionId: action.id, comment: action.comment };
   }
 }
 

@@ -13,14 +13,11 @@ const slice = (name) => {
   return source.slice(start, end + 8);
 };
 const module = vm.runInNewContext(`
-  ${slice('listNoticeText')}
-  ${slice('parseToolJson')}
-  ${slice('readCommandCard')}
   const FILE_PREFIX = '/zentao-api/file/';
   ${slice('previewFileUrl')}
   ${slice('resolveWebUrl')}
   ${slice('richImageSource')}
-  ({ listNoticeText, parseToolJson, readCommandCard, richImageSource });
+  ({ richImageSource });
 `, { URL });
 
 class ElementFixture {
@@ -101,63 +98,66 @@ test('images outside the configured ZenTao instance keep their own URL', () => {
   assert.equal(module.richImageSource('', base), null);
 });
 
-test('list truncation notice shows only when loaded rows fall below total', () => {
-  const t = (key, vars) => `${key} shown=${vars?.shown}`;
-  assert.equal(module.listNoticeText(1731, 200, false, true, t), 'list.truncated shown=200');
-  assert.equal(module.listNoticeText(1731, 200, true, true, t), null, 'loading hides the notice');
-  assert.equal(module.listNoticeText(1731, 0, false, false, t), null, 'absent records hide the notice');
-  assert.equal(module.listNoticeText(200, 200, false, true, t), null, 'complete list has no notice');
-  assert.equal(module.listNoticeText(0, 0, false, true, t), null, 'empty product has no notice');
-});
-
-test('old command messages decode to mine/record cards with omissions explicit', () => {
-  const old = 'demo-user 的未完成事项：Bug 2 个，需求 13 个\n'
-    + '#101 [Bug] Title — with @mention — active @demo-user\n'
-    + '#102 [Bug] Wrapped title\nactive text — active @demo-user\n'
-    + '#101 [Story] Same number, different type — active/planned @demo-user\n'
-    + '… 另有 12 个需求';
-  const { data } = module.readCommandCard({ name: 'zentao-mine', outcome: { kind: 'success', text: old } });
-  assert.equal(data.legacy, true);
-  assert.equal(data.bugs.length, 2);
-  assert.equal(data.bugs[0].title, 'Title — with @mention');
-  assert.equal(data.bugs[1].title, 'Wrapped title active text');
-  assert.equal(data.stories.length, 1);
-  assert.equal(data.storyTotal, 13);
-  assert.equal(data.stories[0].stage, 'planned');
-  assert.equal(data.stories[0].pri, undefined);
-  assert.equal(data.bugs[0].product, undefined);
-});
-
-test('old detail messages restore saved metadata; unknown formats fall back', () => {
-  const detail = module.readCommandCard({
-    name: 'zentao',
-    outcome: { kind: 'success', text: '#101 [Bug] Title — active @demo-user\n产品 #7 · 优先级 2\n附件与内嵌图片 3 个\n摘要：Some text' },
+const shared = await readFile(new URL('../../../shared/panel-ui.js', import.meta.url), 'utf8');
+function openChat(globals) {
+  return vm.runInNewContext(shared + '\ncreatePanelUI({}, {}, "").openChatWithPrompt', {
+    __EDEN_PANEL_STYLES__: '', requestAnimationFrame: resolve => resolve(), Event, ...globals,
   });
-  assert.equal(detail.data.record.product, 7);
-  assert.equal(detail.data.record.pri, '2');
-  assert.equal(detail.data.fileCount, 3);
-  assert.equal(detail.data.summary, 'Some text');
-  assert.equal(module.readCommandCard({ name: 'zentao', outcome: { kind: 'success', text: 'demo-user：当前没有未完成的 Bug 或需求。' } }).data.bugTotal, 0);
-  const unsupported = JSON.stringify({ format: 'zentao.command', version: 999, view: 'mine' });
-  const fallback = module.readCommandCard({ name: 'zentao', outcome: { kind: 'success', text: unsupported } });
-  assert.equal(fallback.state, 'fallback');
-  assert.equal(fallback.text, unsupported);
-  assert.equal(module.readCommandCard({ outcome: null }).state, 'pending');
-  assert.equal(module.readCommandCard({ name: 'zentao', outcome: { kind: 'error', text: 'permission denied' } }).text, 'permission denied');
+}
+
+test('native Work drafts target the visible main session and focus after setting text', async () => {
+  const calls = [];
+  const editor = { getClientRects: () => [1], closest: () => null };
+  const surface = { dataset: { conversationSession: 'main' }, getClientRects: () => [1], closest: () => null,
+    querySelector: () => editor };
+  const main = { hasAttribute: () => false, querySelectorAll: () => [surface] };
+  const ctx = { layout: { selectPanel: value => calls.push(value) },
+    sessions: { binding: id => ({ ctx: id }) },
+    conversation: { input: { for: id => ({ setDraft: text => calls.push([id, text]), focus: () => calls.push('focus') }) } } };
+  assert.equal(await openChat({ document: { querySelector: () => main } })(ctx, '交接'), 'prefilled');
+  assert.deepEqual(calls, [null, ['main', '交接'], 'focus']);
 });
 
-test('tool result JSON parses permissively and rejects non-JSON output', () => {
-  const block = { content: [{ type: 'text', text: JSON.stringify({ ok: true, bugs: [{ id: 1 }] }) }] };
-  const parsed = module.parseToolJson(block);
-  // VM realm objects fail deepStrictEqual; compare structurally instead.
-  assert.equal(parsed.ok, true);
-  assert.equal(parsed.bugs.length, 1);
-  assert.equal(parsed.bugs[0].id, 1);
-  // A result whose text blocks don't join into valid JSON is rejected as a
-  // whole — matching the real host, which always emits exactly one text block.
-  const mixed = { content: [{ type: 'text', text: JSON.stringify({ ok: true }) }, { type: 'text', text: ' trailer' }] };
-  assert.equal(module.parseToolJson(mixed), null);
-  assert.equal(module.parseToolJson({ content: [{ type: 'text', text: '<html>login page</html>' }] }), null);
-  assert.equal(module.parseToolJson({ content: [] }), null);
-  assert.equal(module.parseToolJson(null), null);
+test('a textarea receives native change events and an end caret, and headless use copies the prompt', async () => {
+  const calls = [];
+  class TextArea {
+    tagName = 'TEXTAREA';
+    set value(text) { calls.push(text); }
+    getClientRects() { return [1]; }
+    closest() { return null; }
+    dispatchEvent(event) { calls.push(event.type); }
+    focus() { calls.push('focus'); }
+    setSelectionRange(start, end) { calls.push([start, end]); }
+  }
+  const editor = new TextArea();
+  const document = { querySelectorAll: () => [], querySelector: selector => selector === '.eden-dsh-content' ? null : editor };
+  assert.equal(await openChat({ document, HTMLTextAreaElement: TextArea })({}, '讨论'), 'prefilled');
+  assert.deepEqual(calls, ['讨论', 'input', 'change', 'focus', [2, 2]]);
+  assert.equal(await openChat({ navigator: { clipboard: { writeText: text => calls.push(text) } } })({}, '备用'), 'copied');
+  assert.equal(calls.at(-1), '备用');
+});
+
+test('提需求 prefills an editable Work draft scoped to the selected product or asks which product to use', async () => {
+  const calls = [];
+  const editor = { getClientRects: () => [1], closest: () => null };
+  const surface = { getClientRects: () => [1], closest: () => null, querySelector: () => editor,
+    dataset: { conversationSession: 'main' } };
+  const ctx = { layout: { selectPanel: id => calls.push(id) }, sessions: { binding: () => ({ ctx: {} }) },
+    conversation: { input: { for: () => ({ setDraft: value => calls.push(value), focus: () => calls.push('focus') }) } } };
+  const h = (type, props, ...children) => typeof type === 'function' ? type(props) : { type, props, children };
+  const render = vm.runInNewContext(shared + '\nconst panel = createPanelUI({ createElement: h }, {}, "");\n' +
+    slice('StoryRequest') + '\nStoryRequest', { h, __EDEN_PANEL_STYLES__: '', requestAnimationFrame: resolve => resolve(),
+    document: { querySelector: () => null, querySelectorAll: () => [surface] } });
+  for (const productId of ['2', 'all', 'removed-product']) {
+    calls.length = 0;
+    const button = render({ ctx, productId, products: [{ id: 2, name: '桌面端' }] });
+    assert.equal(button.children[0], '提需求');
+    assert.equal(button.props.type, 'button');
+    assert.equal(button.props.className, 'ep-button');
+    await button.props.onClick();
+    assert.equal(calls[0], null);
+    assert.match(calls[1], productId === '2' ? /桌面端 #2/ : /选择所属产品/);
+    assert.match(calls[1], /zentao_draft_story.*确认.*zentao_create_story.*审批/s);
+    assert.deepEqual(calls.slice(2), ['focus']);
+  }
 });

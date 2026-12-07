@@ -10,14 +10,7 @@ const registry = 'https://eden.qhpark.org.cn/plugins/npm/';
 const packages = {
   'zentao-panel': { directory: 'plugins/zentao-panel', name: '@local/zentao-panel', panel: true },
   'jenkins-panel': { directory: 'plugins/jenkins-panel', name: '@local/jenkins-panel', panel: true },
-  'dsh-generative-ui': {
-    directory: 'third_party/dsh-generative-ui', name: 'dsh-generative-ui',
-    runtime: {
-      name: '@esm.sh/tsx', version: '1.5.3',
-      integrity: 'sha512-e7lKBLOQs++KoMEyuh/eDnZ6I97iQ4ZE89Et7SpZKkUo1bsOJRJwbyfXk6zG7RBaN5vJeKIObbddgjNlRLhjPw==',
-      files: ['pkg/tsx_bg.wasm', 'LICENSE'],
-    },
-  },
+  'dev-zhoubao': { directory: 'plugins/dev-zhoubao', name: '@local/dev-zhoubao', panel: true },
 };
 const [tag, output] = process.argv.slice(2);
 const release = /^plugins-([a-z0-9]+(?:-[a-z0-9]+)*)-v(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/.exec(tag ?? '');

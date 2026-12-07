@@ -22,6 +22,7 @@ function authorization(secret) {
 }
 
 export async function createJenkinsFixture({ autoStart = false } = {}) {
+  let xml = '<flow-definition><description>原配置</description></flow-definition>';
   const builds = [];
   const requests = [];
   const submitted = [];
@@ -124,6 +125,18 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
         return json(res, 200, {
           ...item(fullName), property: [{ parameterDefinitions: definitions }], builds: history(fullName),
         });
+      }
+      if (fullName === job && rest === 'config.xml') {
+        if (req.method === 'POST') {
+          const crumb = req.headers['jenkins-crumb'];
+          if (usingPassword && (!crumbs.delete(crumb) || req.headers.cookie !== 'JSESSIONID=' + crumb)) return json(res, 403, {});
+          if (req.headers['content-type'] !== 'application/xml; charset=UTF-8') return json(res, 415, {});
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          xml = Buffer.concat(chunks).toString('utf8');
+        }
+        res.writeHead(200, { 'content-type': 'application/xml' });
+        return res.end(xml);
       }
       if (fullName === deployment && rest === 'config.xml') {
         if (!configAllowed) return json(res, 403, {});

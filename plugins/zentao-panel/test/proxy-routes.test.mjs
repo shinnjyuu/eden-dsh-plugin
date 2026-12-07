@@ -12,14 +12,16 @@ const config = {
   allowWrites: true,
 };
 
-function registerRoutes(settings = config, edit) {
+function registerRoutes(settings = config, edit, tools = [], approve) {
   const routes = new Map();
   const ctx = {
     effect(fn) { return fn(); },
     webServer: {
       register(route) { routes.set(route.path, route); return () => {}; },
     },
-    tools: { register() { return () => {}; } },
+    tools: { register(definition) { tools.push(definition); return () => {}; } },
+    skills: { register() {} },
+    approval: { request: approve },
     commands: { register() { return () => {}; } },
     systemPrompt: { section() { return () => {}; } },
     inject(_keys, fn) { fn(this); },
@@ -31,6 +33,36 @@ function registerRoutes(settings = config, edit) {
   apply(ctx, Config['~standard'].validate(settings).value);
   return routes;
 }
+
+test('all ZenTao tools register object parameter schemas with the expected required fields', () => {
+  const tools = [];
+  registerRoutes(config, undefined, tools);
+  const requiredByTool = {
+    zentao_connection: [],
+    zentao_products: [],
+    zentao_my_items: [],
+    zentao_draft_story: ['productId', 'title'],
+    zentao_create_story: ['productId', 'title'],
+    zentao_assign_note: ['bugId', 'assignedTo', 'comment'],
+    zentao_bugs: [],
+    zentao_bug: ['bugId'],
+    zentao_stories: [],
+    zentao_story: ['storyId'],
+    zentao_file: ['fileId'],
+  };
+  assert.deepEqual(tools.map(tool => tool.name).sort(), Object.keys(requiredByTool).sort());
+  for (const { name, parameters } of tools) {
+    const { type, properties, required = [] } = parameters;
+    assert.equal(type, 'object', name);
+    assert.ok(properties && Object.getPrototypeOf(properties) === Object.prototype, name);
+    assert.ok(Array.isArray(required), name);
+    for (const key of required) assert.ok(Object.hasOwn(properties, key), `${name}.${key}`);
+    for (const [key, property] of Object.entries(properties)) {
+      assert.notEqual(typeof property.required, 'boolean', `${name}.${key}`);
+    }
+    assert.deepEqual(required, requiredByTool[name], name);
+  }
+});
 
 async function request(route, peer, { body, url = route.path } = {}) {
   const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
@@ -58,7 +90,7 @@ test('owner can read connection settings through the authenticated proxy', async
       configured: true,
       baseURL: config.baseURL,
       account: config.account,
-      allowWrites: true,
+      allowWrite: true, allowWrites: true,
     },
   });
 });
@@ -220,6 +252,7 @@ test('non-image attachments still use the download endpoint', async (t) => {
   const response = await request(route, owner, { url: '/zentao-api/file/10' });
   assert.equal(response.statusCode, 200);
   assert.equal(response.headers.get('content-type'), 'application/pdf');
+  assert.match(response.headers.get('content-disposition'), /^attachment/);
   assert.deepEqual(download.mock.calls[0].arguments, ['/files/10/download']);
 });
 
@@ -271,6 +304,212 @@ test('a failed ZenTao login reports a JSON error and preserves the working conne
     configured: true,
     baseURL: config.baseURL,
     account: config.account,
-    allowWrites: true,
+    allowWrite: true, allowWrites: true,
   });
+});
+
+test('all product views count loaded rows before paging and reuse the same bounded product scan', async t => {
+  const c = new ZenTaoClient();
+  c.configure(config);
+  t.mock.method(c, 'products', async () => [{ id: 1 }, { id: 2 }, { id: 3 }]);
+  const fetch = t.mock.method(c, 'getJson', async path => {
+    const product = Number(path.split('/')[2]);
+    if (product === 3) throw new Error('unavailable');
+    return { bugs: [
+      { id: product * 10, assignedTo: config.account, openedBy: 'author', status: 'resolved', title: '回归' },
+      { id: product * 10 + 1, assignedTo: config.account, openedBy: config.account, status: 'closed' },
+    ] };
+  });
+  const mine = await c.listItems('bugs', { view: 'assignedToMe' });
+  assert.deepEqual(mine.bugs.map(b => b.id), [20, 10]);
+  assert.deepEqual(mine.failedProductIds, [3]);
+  assert.deepEqual(mine.counts, { all: 4, unclosed: 2, assignedToMe: 2, openedByMe: 2 });
+  const created = await c.listItems('bugs', { view: 'openedByMe', offset: 1 });
+  assert.deepEqual(created.bugs.map(b => b.id), [11]);
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test('only a Work approval can append a note, then assignment and unchanged bug state are read back', async t => {
+  let allowed = false;
+  const tools = [];
+  const route = registerRoutes(config, undefined, tools, async () => allowed ? 'allowed-once' : 'rejected').get('/zentao-api');
+  const before = { id: 12, status: 'active', title: 'Preview', steps: 'Read', assignedTo: 'dev', mailto: 'one,two' };
+  let saved;
+  let modified = false;
+  t.mock.method(ZenTaoClient.prototype, 'users', async () => [{ account: 'tester' }]);
+  t.mock.method(ZenTaoClient.prototype, 'getJson', async path => {
+    assert.equal(path, '/bugs/12');
+    return { bug: saved ? { ...before, assignedTo: saved.assignedTo, status: modified ? 'closed' : 'active' } : before,
+      actions: saved ? [{ id: 7, action: 'assigned', comment: saved.comment }] : [] };
+  });
+  const post = t.mock.method(ZenTaoClient.prototype, 'postJson', async (path, args) => {
+    assert.equal(path, '/bugs/12/assignTo?bugID=12');
+    assert.deepEqual(args.mailto, ['one', 'two']);
+    saved = args;
+    throw new Error('response lost'); // Reconcile the one accepted request.
+  });
+  const assign = tools.find(tool => tool.name === 'zentao_assign_note');
+  const args = { bugId: 12, assignedTo: 'tester', comment: '已验证\n转测试' };
+  const exec = { agent: {}, callId: 'test' };
+  assert.equal(JSON.parse((await request(route, owner, { body: { action: 'write', args } })).content).code, 'unknown-action');
+  await assert.rejects(assign.execute(args, exec), /未获确认/);
+  assert.equal(post.mock.callCount(), 0);
+  allowed = true;
+  const result = await assign.execute(args, exec);
+  assert.equal(result.actionId, 7);
+  assert.equal(result.status, 'active');
+  assert.equal(result.comment, '<p>已验证</p><p>转测试</p>');
+  assert.equal(post.mock.callCount(), 1);
+  saved = null;
+  modified = true;
+  await assert.rejects(assign.execute(args, exec), /回读/);
+});
+
+test('handoff images are tied to this bug, verified by content and reused after a successful upload', async t => {
+  const client = new ZenTaoClient();
+  client.configure(config);
+  const picture = { mediaType: 'image/png', data: Buffer.from([137, 80, 78, 71]) };
+  let files = {};
+  const guards = [];
+  t.mock.method(client, 'token', async () => 'fixture');
+  const post = t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    assert.equal(url, config.baseURL + '/api.php/v2/files');
+    assert.equal(opts.method, 'POST');
+    assert.equal(opts.body.get('objectID'), '42');
+    assert.equal(opts.body.get('objectType'), 'bug');
+    files = { 7: { title: opts.body.get('file').name } };
+    return new Response(null, { status: 201 });
+  });
+  t.mock.method(client, 'getJson', async path => {
+    assert.equal(path, '/bugs/42');
+    return { bug: { files } };
+  });
+  t.mock.method(client, 'fileMeta', async () => ({ objectType: 'bug', objectID: 42 }));
+  const preview = t.mock.method(client, 'getBinary', async () => ({ bytes: picture.data }));
+  const image = await client.handoffImage(42, picture, {}, () => guards.push('checked'));
+  assert.match(image.html, /file-read-7\.png/);
+  assert.deepEqual(guards, ['checked']);
+  assert.deepEqual(await client.handoffImage(42, picture, files, () => {}), image);
+  assert.equal(post.mock.callCount(), 1);
+  preview.mock.mockImplementation(async () => ({ bytes: Buffer.from('different') }));
+  await assert.rejects(client.handoffImage(42, picture, files, () => {}), /原图核验失败/);
+});
+
+function storyFixture(t) {
+  const reads = [];
+  const writes = [];
+  const stored = { id: '101', product: { id: 2 }, title: '反馈 &amp; 改进', status: 'draft' };
+  t.mock.method(ZenTaoClient.prototype, 'getJson', async path => {
+    reads.push(path);
+    if (path === '/products/2') return { product: { id: 2, name: '桌面端', reviewer: 'qa' }, branches: { 0: '全部', 7: '桌面' } };
+    if (path === '/products/2/story/modules') return { tree: [{ id: 3, name: '产品', children: [{ id: 4, name: '搜索' }] }] };
+    if (path === '/products/2/productplans') return { plans: [{ id: 10, title: '本月' }, { id: 11, title: '旧计划', deleted: '1' }] };
+    if (path === '/stories/101') return { story: stored };
+    if (path.startsWith('/users?')) return { users: [
+      { account: 'qa', realname: '张宁' }, { account: 'dev', realname: '李明' }, { account: 'dev2', realname: '李明' },
+    ] };
+    throw new Error('unexpected read ' + path);
+  });
+  t.mock.method(ZenTaoClient.prototype, 'postJson', async (path, body, ensureCurrent) => {
+    ensureCurrent();
+    writes.push({ path, body });
+    return { id: 101 };
+  });
+  return { reads, writes, stored };
+}
+
+test('Work resolves a read-only story draft and asks about ambiguous or unavailable options', async t => {
+  const { writes } = storyFixture(t);
+  const tools = [];
+  registerRoutes({ ...config, allowWrite: false }, undefined, tools, () => assert.fail('Draft requested approval'));
+  const run = args => tools.find(tool => tool.name === 'zentao_draft_story').execute({ productId: 2, title: '提交反馈', ...args }, {});
+  const draft = await run({ module: '搜索', plan: '本月', branch: 7, reviewer: ['张宁'], mailto: ['张宁', 'qa'], assignedTo: 'dev' });
+  assert.equal(draft.productName, '桌面端');
+  assert.deepEqual(draft.notes, []);
+  assert.equal(draft.readyToCreate, true);
+  assert.deepEqual(draft.draft, { productId: 2, title: '提交反馈', category: 'feature', pri: '3',
+    module: '4', plan: '10', branch: 7, assignedTo: 'dev', reviewer: ['qa'], mailto: ['qa'] });
+  const unresolved = await run({ assignedTo: '李明', reviewer: ['dev'], plan: '旧计划', branch: 99 });
+  assert.equal(unresolved.readyToCreate, false);
+  assert.match(unresolved.notes.join('\n'), /匹配多项.*dev2/);
+  assert.match(unresolved.notes.join('\n'), /旧计划.*未匹配/);
+  assert.match(unresolved.notes.join('\n'), /评审人.*未匹配/);
+  assert.match(unresolved.notes.join('\n'), /分支/);
+  assert.deepEqual((await run({})).draft.reviewer, ['qa']);
+  await assert.rejects(run({ title: '  ' }), /需求名称/);
+  await assert.rejects(run({ estimate: -1 }), /预计工时/);
+  assert.equal(writes.length, 0);
+});
+
+test('approved story creation posts resolved fields once, then verifies the returned story identity', async t => {
+  const { reads, writes, stored } = storyFixture(t);
+  const tools = [];
+  const approvals = [];
+  let decision = 'rejected';
+  const route = registerRoutes(config, undefined, tools, async payload => { approvals.push(payload); return decision; }).get('/zentao-api');
+  const tool = name => tools.find(tool => tool.name === name);
+  const exec = { agent: {}, callId: 'child', rootCallId: 'root' };
+  const fields = { title: '反馈 & 改进', productId: 2, module: '搜索', plan: '本月', branch: 7, assignedTo: 'dev',
+    reviewer: ['张宁'], mailto: ['qa'], estimate: 0, draft: true, source: 'user', spec: '安全 <说明>', verify: '一\n二' };
+  const { draft } = await tool('zentao_draft_story').execute(fields, exec);
+  const create = args => tool('zentao_create_story').execute(args, exec);
+  for (const action of ['createStory', 'zentao_create_story']) {
+    const res = await request(route, owner, { body: { action, args: draft } });
+    assert.equal(JSON.parse(res.content).code, 'unknown-action');
+  }
+  await assert.rejects(create({ ...draft, plan: '不存在' }), /未匹配/);
+  assert.equal(approvals.length, 0);
+  await assert.rejects(create(draft), /未获确认/);
+  assert.equal(writes.length, 0);
+  decision = 'allowed-once';
+  const detail = await create(draft);
+  assert.equal(detail.story.id, '101');
+  assert.equal(approvals.at(-1).callId, 'root');
+  assert.equal(approvals.at(-1).toolName, 'zentao_create_story');
+  assert.match(approvals.at(-1).reason, /桌面端.*反馈 & 改进/);
+  assert.match(approvals.at(-1).reason, /评审人：qa/);
+  assert.match(approvals.at(-1).reason, /验收标准\n一\n二/u);
+  assert.deepEqual(writes, [{ path: '/story/create?productID=2', body: {
+    title: fields.title, product: 2, category: 'feature', pri: '3', branch: 7, branches: [7],
+    module: 4, modules: [4], plan: [10], plans: [10], assignedTo: 'dev', reviewer: ['qa'], mailto: ['qa'],
+    estimate: 0, source: 'user', status: 'draft', spec: '<p>安全 &lt;说明&gt;</p>', verify: '<p>一</p><p>二</p>',
+  } }]);
+  assert.equal(reads.at(-1), '/stories/101');
+  stored.product = 99;
+  await assert.rejects(create(draft), /#101.*不一致/);
+  assert.equal(writes.length, 2);
+});
+
+test('both Work writes honor the persisted write switch and a connection change during approval', async t => {
+  const { reads, writes } = storyFixture(t);
+  const tools = [];
+  let persisted;
+  let decisions = 0;
+  let revoke;
+  const route = registerRoutes({ ...config, allowWrite: false }, (_entry, update) => { persisted = update({}, {}); }, tools,
+    async () => { decisions++; await revoke(); return 'allowed-once'; }).get('/zentao-api');
+  t.mock.method(ZenTaoClient.prototype, 'products', async () => [{ id: 2, name: '桌面端' }]);
+  const save = async flag => {
+    const res = await request(route, owner, { body: { action: 'saveConnection', args: {
+      baseURL: config.baseURL, account: config.account, allowWrite: flag,
+    } } });
+    assert.equal(JSON.parse(res.content).connection.allowWrite, flag);
+    assert.equal(persisted.allowWrite, flag);
+    assert.equal(persisted.allowWrites, flag);
+  };
+  revoke = () => save(false);
+  const exec = { agent: {}, callId: 'call' };
+  for (const [name, args] of [
+    ['zentao_create_story', { productId: 2, title: '创建' }],
+    ['zentao_assign_note', { bugId: 5, assignedTo: 'qa', comment: '交接' }],
+  ]) {
+    const run = () => tools.find(tool => tool.name === name).execute(args, exec);
+    const before = reads.length;
+    await assert.rejects(run(), /允许写操作/);
+    assert.equal(reads.length, before);
+    await save(true);
+    await assert.rejects(run(), /允许写操作/);
+  }
+  assert.equal(decisions, 2);
+  assert.equal(writes.length, 0);
 });

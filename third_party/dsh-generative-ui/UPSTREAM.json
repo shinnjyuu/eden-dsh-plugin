@@ -1,9 +1,0 @@
-{
-  "repository": "https://github.com/MindLab-Research/dsh-generative-ui.git",
-  "commit": "ed2db0a5d1f90038a5b34b1ca99ebc2b15d09c51",
-  "tree": "2de5de5bd1572c44b32287ac8b988cbe25cd701e",
-  "version": "0.2.0",
-  "path": "",
-  "license": "Apache-2.0",
-  "notes": "Snapshot of the upstream repository root. The import drops eval/, website/, .research/, .github/ and empty.tmp.ts, and keeps src/, scripts/, skill/, types/, test/ so the browser bundle can be rebuilt. Local changes are listed in PATCHES.md."
-}

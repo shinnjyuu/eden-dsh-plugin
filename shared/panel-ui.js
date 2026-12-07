@@ -1,5 +1,5 @@
-function createPanelUI(React, primitives, iconSource) {
-  const { Button, Modal, StateDot } = primitives;
+function createPanelUI(React, primitives, iconPath) {
+  const { Button, Modal } = primitives;
   const h = React.createElement;
   const words = {
     zh: {
@@ -9,12 +9,9 @@ function createPanelUI(React, primitives, iconSource) {
       'service.needs-auth': '需要重新登录',
       'service.error': '无法检查连接',
       'service.unreachable': '暂时无法连接，请检查网络后重试。',
-      'service.connect': '连接',
+      'service.connect': '连接设置',
       'service.retry': '重试',
       'service.back': '返回列表',
-      'service.sendToChat': '发送到对话',
-      'service.commandCopied': '已复制命令，粘贴到对话输入框回车即可',
-      'service.commandCopyFailed': '复制失败，可手动复制命令',
     },
     en: {
       'service.checking': 'Checking connection…',
@@ -23,12 +20,9 @@ function createPanelUI(React, primitives, iconSource) {
       'service.needs-auth': 'Sign in again',
       'service.error': 'Could not check the connection',
       'service.unreachable': 'The service could not be reached. Check your network and try again.',
-      'service.connect': 'Connect',
+      'service.connect': 'Connection settings',
       'service.retry': 'Retry',
       'service.back': 'Back to list',
-      'service.sendToChat': 'Send to chat',
-      'service.commandCopied': 'Command copied. Paste it in the composer and press Enter.',
-      'service.commandCopyFailed': 'Copy failed. You can copy the command manually.',
     },
   };
 
@@ -76,9 +70,9 @@ function createPanelUI(React, primitives, iconSource) {
   }
 
   function Icon({ size = 18 }) {
-    return h('img', {
-      className: 'eden-service-icon', src: iconSource, alt: '', width: size, height: size, draggable: false,
-    });
+    return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+      stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round',
+      'aria-hidden': true }, h('path', { d: iconPath }));
   }
 
   function Field({ as = 'input', className, ...props }) {
@@ -88,43 +82,132 @@ function createPanelUI(React, primitives, iconSource) {
     });
   }
 
-  function SendToChat({ t, command }) {
-    const [result, setResult] = React.useState(null);
-    async function copy() {
-      try {
-        await navigator.clipboard.writeText(command);
-        setResult('service.commandCopied');
-      } catch {
-        setResult('service.commandCopyFailed');
+  async function openChatWithPrompt(ctx, text) {
+    const doc = globalThis.document;
+    ctx.layout?.selectPanel?.(null);
+    let pendingInput;
+    for (let frame = 0; doc && frame < 16; frame++) {
+      await new Promise(resolve => (globalThis.requestAnimationFrame ?? setTimeout)(resolve));
+      if (ctx.layout?.panelInfo?.getSnapshot().activePanelId != null) return 'cancelled';
+      // Eden's right bar can host a second conversation. Only edit the main occurrence.
+      const main = doc.querySelector('.eden-dsh-content');
+      if (main?.hasAttribute('data-global-panel')) continue;
+      const scope = main ?? doc;
+      const surface = Array.from(scope.querySelectorAll('[data-conversation-content]:not([data-conversation-variant="embedded"])'))
+        .find(node => node.getClientRects().length && !node.closest('[inert]'));
+      const id = surface?.dataset.conversationSession;
+      const binding = id && ctx.sessions?.binding?.(id);
+      const input = binding && ctx.conversation?.input?.for?.(binding.ctx);
+      pendingInput = input;
+      const selector = '[data-composer-input][contenteditable="true"], textarea[data-composer-input], [data-composer-card] textarea';
+      const editor = (surface ?? main)?.querySelector(selector) ?? (!main && !surface ? doc.querySelector(selector) : null);
+      if (!editor?.getClientRects().length || editor.disabled || editor.readOnly || editor.closest('[inert], [data-conversation-variant="embedded"]')) continue;
+      if (input) {
+        try {
+          input.setDraft(text);
+          input.focus();
+          return 'prefilled';
+        } catch { /* The Work input remounted; use the visible editor below. */ }
       }
+      if (editor.tagName === 'TEXTAREA') {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, text);
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        editor.dispatchEvent(new Event('change', { bubbles: true }));
+        editor.focus();
+        editor.setSelectionRange(text.length, text.length);
+      } else {
+        editor.textContent = text;
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        editor.focus();
+        const range = doc.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        const selection = doc.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      return 'prefilled';
     }
-    return h('div', { className: 'eden-service-send-chat' },
-      h('button', { type: 'button', className: 'eden-service-action-button', onClick: copy }, t('service.sendToChat')),
-      h('span', { role: 'status', className: 'eden-service-send-hint' }, result ? t(result) : null),
-      result === 'service.commandCopyFailed' ? h('code', null, command) : null,
-    );
+    if (pendingInput) {
+      try {
+        pendingInput.setDraft(text);
+        pendingInput.focus();
+        return 'prefilled';
+      } catch { /* The conversation may have closed while mounting. */ }
+    }
+    await globalThis.navigator.clipboard.writeText(text);
+    return 'copied';
   }
 
-  function PanelHeader({ t, title, subtitle, state, onConnect, refreshLabel, onRefresh, refreshing = false, extra = null }) {
-    const { status, connection } = state;
-    const name = connection?.account ?? connection?.username;
-    return h(React.Fragment, null,
-      h('style', null, styles),
-      h('header', { className: 'eden-service-head' },
-        h('div', { className: 'eden-service-heading' },
-          h('span', { className: 'eden-service-mark', 'aria-hidden': true }, h(Icon, { size: 24 })),
-          h('div', null, h('h1', null, title), subtitle ? h('p', null, subtitle) : null)),
-        h('div', { className: 'eden-service-actions' },
-          status !== 'checking'
-            ? h('span', { className: 'eden-service-status' },
-                h(StateDot, { state: status === 'ready' ? 'done' : status === 'error' ? 'error' : 'warning' }),
-                status === 'ready' && name ? name : t('service.' + status))
-            : null,
-          extra,
-          h(Button, { variant: 'outline', size: 'sm', onClick: onConnect, disabled: status === 'checking' }, t('service.connect')),
-          onRefresh && status === 'ready'
-            ? h(Button, { variant: 'outline', size: 'sm', onClick: onRefresh, disabled: refreshing }, refreshLabel)
-            : null)));
+  function DiscussInChat({ ctx, prompt, label = '去对话中讨论', secondary = false, onOpen }) {
+    async function open() {
+      onOpen?.();
+      let copied = false;
+      try {
+        if (await openChatWithPrompt(ctx, prompt) !== 'copied') return;
+        copied = true;
+      } catch { /* Offer selectable text when clipboard access is unavailable. */ }
+      if (!globalThis.document) return;
+      // The button has unmounted after navigation. Show the hint on Work itself.
+      const hint = document.createElement('div');
+      hint.setAttribute('role', 'status');
+      hint.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9999;background:#18181b;color:white;border-radius:6px;padding:8px 14px';
+      hint.textContent = copied ? '已复制提示词，可粘贴到对话。' : '预填失败，可手动复制提示词。';
+      if (!copied) {
+        const field = document.createElement('textarea');
+        field.value = prompt;
+        field.readOnly = true;
+        hint.append(field);
+      }
+      document.body.append(hint);
+      setTimeout(() => hint.remove(), 8000);
+    }
+    return h('button', { type: 'button', className: secondary ? 'ep-button' : 'ep-button ep-primary', disabled: !prompt, onClick: open }, label);
+  }
+
+  function Segment({ options, value, onChange }) {
+    return h('div', { className: 'ep-segment' }, options.map(([id, label]) =>
+      h('button', { key: id, type: 'button', 'aria-pressed': value === id, onClick: () => onChange(id) }, label)));
+  }
+
+  function BrowseBar({ tabs, counts, view, setView, query, setQuery, placeholder }) {
+    return h('div', { className: 'ep-subbar' },
+      h('div', { className: 'ep-tabs' }, tabs.map(([id, label]) =>
+        h('button', { type: 'button', key: id, 'aria-pressed': view === id, onClick: () => setView(id) },
+          label, h('small', null, counts?.[id] ?? '–')))),
+      h('input', { type: 'search', placeholder, 'aria-label': placeholder, value: query,
+        onChange: event => setQuery(event.target.value) }));
+  }
+
+  function PanelHeader({ t, title, controls, action, state, onConnect, refreshLabel = '刷新', onRefresh }) {
+    return h(React.Fragment, null, h('style', null, styles),
+      h('header', { className: 'ep-head' },
+        h('h1', null, title), controls,
+        h('div', { className: 'ep-actions' },
+          h('button', { type: 'button', className: 'ep-button', onClick: onConnect,
+            title: t('service.' + state.status), disabled: state.status === 'checking' },
+            h('i', { className: 'ep-dot', 'data-state': state.status }), t('service.connect')),
+          h('button', { type: 'button', className: 'ep-button', disabled: state.status !== 'ready', onClick: onRefresh }, refreshLabel), action)));
+  }
+
+  function useRead(api, action, args, revision = 0) {
+    const key = args == null ? null : JSON.stringify(args);
+    const [result, setResult] = React.useState({});
+    React.useEffect(() => {
+      if (key === null) return;
+      const controller = new AbortController();
+      const accept = data => {
+        if (!controller.signal.aborted) setResult({ action, key, revision, ...data });
+      };
+      api(action, JSON.parse(key), controller.signal).then(value => accept({ value }), error => accept({ error: error.message }));
+      return () => controller.abort();
+    }, [api, action, key, revision]);
+    return result.action === action && result.key === key && result.revision === revision ? result : { loading: key !== null };
+  }
+
+  function ReadState({ read }) {
+    return read.error ? h('p', { className: 'ep-notice', role: 'alert' }, read.error)
+      : read.loading ? h('p', { className: 'ep-notice', role: 'status' }, '正在读取…') : null;
   }
 
   function EmptyState({ title, children, action, alert = false }) {
@@ -136,7 +219,7 @@ function createPanelUI(React, primitives, iconSource) {
     if (state.status === 'ready') return null;
     if (state.status === 'checking') {
       return h('div', { className: 'eden-service-loading', role: 'status', 'aria-busy': true },
-        h('span', { className: 'eden-service-status' }, h(StateDot, { state: 'ongoing' }), t('service.checking')),
+        h('span', { className: 'eden-service-status' }, h('i', { className: 'ep-dot' }), t('service.checking')),
         h('div', { className: 'eden-service-placeholders', 'aria-hidden': true },
           h('div', null), h('div', null)));
     }
@@ -201,5 +284,5 @@ function createPanelUI(React, primitives, iconSource) {
   }
 
   const styles = __EDEN_PANEL_STYLES__;
-  return { words, Icon, Field, SendToChat, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
+  return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
 }

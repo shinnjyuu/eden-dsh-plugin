@@ -1,17 +1,17 @@
 {
   "name": "@local/zentao-panel",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "engines": {
     "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
   },
   "scripts": {
-    "test": "node --test test/command-cards.test.mjs test/panel-flow.test.mjs test/proxy-routes.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "license": "GPL-3.0-only",
   "author": "方子谦",
   "private": true,
   "type": "module",
-  "description": "ZenTao bug & story browser panel for the DeepSeek Harness web UI (read/write REST v2)",
+  "description": "ZenTao bug & story browser panel for the DeepSeek Harness web UI with approved Work handoffs",
   "exports": {
     ".": "./index.js",
     "./client": "./client.bundle.js",
@@ -41,8 +41,6 @@
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-tool",
-        "@deepseek-ai/dsh-client-ui-chat",
         "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }

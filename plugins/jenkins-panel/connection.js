@@ -22,7 +22,7 @@ function protectWithWindows(operation, bytes) {
   ].join('\n');
   return new Promise((resolve, reject) => {
     const child = execFile(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-      windowsHide: true, timeout: 12_000, maxBuffer: 64 * 1024,
+      windowsHide: true, timeout: 12_000, maxBuffer: 4 * 1024 * 1024,
     }, (error, stdout) => {
       const result = stdout.trim();
       if (error || !/^[A-Za-z0-9+/]+=*$/.test(result)) {

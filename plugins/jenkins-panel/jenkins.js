@@ -1,14 +1,15 @@
 import { stripVTControlCharacters } from 'node:util';
-import { extendedChoiceClass, staticCheckboxChoices } from './parameter-config.js';
+import { extendedChoiceClass, staticCheckboxChoices, inspectConfiguration } from './parameter-config.js';
 
 const ITEM_FIELDS = 'name,fullName,displayName,url,_class,color,buildable,jobs[name]{0,1}';
 const SERVICE_FIELDS = 'actions[parameters[name,value]]';
-const BUILD_FIELDS = 'number,queueId,building,result,timestamp,duration,estimatedDuration,' + SERVICE_FIELDS;
+const BUILD_FIELDS = 'number,queueId,building,result,timestamp,duration,estimatedDuration,'
+  + 'actions[parameters[_class,name,value],causes[userName,shortDescription]],changeSets[items[commitId,msg]{0,3}]';
 const PARAMETER_FIELDS = 'name,_class,type,description,choices,defaultParameterValue[value]';
 const JOB_FIELDS = ITEM_FIELDS + ',builds[' + BUILD_FIELDS + ']{0,30}';
 const JOB_PARAMETERS = ',property[parameterDefinitions[' + PARAMETER_FIELDS + ']],'
   + 'actions[parameterDefinitions[' + PARAMETER_FIELDS + ']]';
-const OVERVIEW_FIELDS = ITEM_FIELDS + ',inQueue,builds[' + BUILD_FIELDS + ']{0,10}';
+const OVERVIEW_FIELDS = ITEM_FIELDS + ',definition[scriptPath,scm[branches[name]]],inQueue,builds[' + BUILD_FIELDS + ']{0,10}';
 const REQUEST_TIMEOUT = 12_000;
 
 export class JenkinsError extends Error {
@@ -111,7 +112,16 @@ function summarizeBuild(build) {
   const status = running ? 'running' : ({
     SUCCESS: 'success', FAILURE: 'failure', UNSTABLE: 'unstable', ABORTED: 'cancelled', NOT_BUILT: 'not-built',
   })[build.result] ?? 'unknown';
+  const actions = Array.isArray(build.actions) ? build.actions : [];
+  const parameters = actions.flatMap(action => action?.parameters ?? []).filter(p => typeof p?.name === 'string')
+    .map(p => ({ name: p.name, value: /secret|password|credential|token/i.test(p.name + ' ' + p._class)
+      ? '••••' : String(p.value ?? '').slice(0, 512) }));
+  const trigger = actions.flatMap(action => action?.causes ?? [])[0];
+  const changes = (build.changeSets ?? []).flatMap(set => set.items ?? []).slice(0, 3)
+    .map(item => [item.commitId?.slice(0, 8), item.msg].filter(Boolean).join(' · '));
   return {
+    parameters, changes, trigger: trigger?.userName ?? trigger?.shortDescription ?? '',
+    branch: parameters.find(p => /^(branch|git_branch)$/i.test(p.name))?.value ?? '',
     number: build.number,
     queueId: Number.isSafeInteger(build.queueId) && build.queueId > 0 ? build.queueId : null,
     status,
@@ -280,6 +290,8 @@ export class JenkinsClient {
       ...this.item(item, folder),
       ...(overview ? {
         inQueue: item.inQueue === true,
+        branch: item.definition?.scm?.branches?.[0]?.name ?? '',
+        scriptPath: item.definition?.scriptPath ?? '',
         builds: (Array.isArray(item.builds) ? item.builds : []).slice(0, 10).map(summarizeBuild),
       } : {}),
     }))
@@ -315,6 +327,69 @@ export class JenkinsClient {
       }),
       queueAvailable: queued !== null,
     };
+  }
+
+  async inventory(args = {}) {
+    const root = await this.list(args, true);
+    const pending = [...root.jobs];
+    const jobs = new Map();
+    const folders = new Set();
+    const failures = [];
+    for (let i = 0; i < pending.length; i++) {
+      const item = pending[i];
+      if (!item.folder) { jobs.set(item.fullName, item); continue; }
+      if (folders.has(item.fullName)) continue;
+      folders.add(item.fullName);
+      if (folders.size > 100) { failures.push(item.fullName); continue; }
+      try { pending.push(...(await this.list({ folder: item.fullName }, true)).jobs); }
+      catch { this.signal?.throwIfAborted(); failures.push(item.fullName); }
+    }
+    const releases = Array.from(jobs.values()).flatMap(job => job.builds.map(build => ({ ...build, job: job.fullName })))
+      .sort((a, b) => b.timestamp - a.timestamp);
+    return { jobs: [...jobs.values()], views: root.views, folders: [...folders], failures, releases };
+  }
+
+  async getJobConfigXml(job) {
+    const response = await this.request(new URL('config.xml', this.jobURL(job)));
+    if (!response.ok) { await response.body?.cancel(); throw readUpstreamError(response); }
+    if (!/\bxml\b/i.test(response.headers.get('content-type') ?? '')) {
+      await response.body?.cancel();
+      throw new JenkinsError('unexpected-response', 'Jenkins 未返回 XML 配置');
+    }
+    const { text } = await readText(response, 2 * 1024 * 1024);
+    return text;
+  }
+
+  async saveJobConfigXml(job, xml, original, backup, ensureCurrent) {
+    if (typeof xml !== 'string' || Buffer.byteLength(xml) > 2 * 1024 * 1024) throw invalid('XML 配置无效或过大');
+    const [old, next] = await Promise.all([inspectConfiguration(original, this.signal), inspectConfiguration(xml, this.signal)])
+      .catch(() => { throw invalid('无法解析任务 XML'); });
+    if (old.root !== next.root || /<\?xml[^>]+encoding\s*=\s*["'](?!utf-8["'])/i.test(xml)) throw invalid('任务类型或 XML 编码不匹配');
+    const backupId = await backup(original);
+    const headers = await this.crumbHeaders();
+    if (await this.getJobConfigXml(job) !== original) throw invalid('审批期间配置已变化，请重新读取');
+    ensureCurrent();
+    const response = await this.request(new URL('config.xml', this.jobURL(job)), {
+      method: 'POST', body: xml, headers: { ...headers, 'content-type': 'application/xml; charset=UTF-8' },
+    });
+    await response.body?.cancel();
+    if (!response.ok) throw readUpstreamError(response);
+    const saved = await this.getJobConfigXml(job);
+    const normalize = value => value.replace(/\r\n/g, '\n').trim();
+    if (normalize(saved) !== normalize(xml)) {
+      const parsed = await inspectConfiguration(saved, this.signal).catch(() => null);
+      if (parsed?.fingerprint !== next.fingerprint) {
+        throw new JenkinsError('verify-failed', '回读 XML 与提交内容不同，原配置备份 ' + backupId);
+      }
+    }
+    return { job, backupId, verified: true };
+  }
+
+  async pipeline(job) {
+    try {
+      const { repo, branch, scriptPath } = await inspectConfiguration(await this.getJobConfigXml(job), this.signal);
+      return { repo: repo?.replace(/(https?:\/\/)[^/]+@/i, '$1'), branch, scriptPath };
+    } catch { this.signal?.throwIfAborted(); return {}; }
   }
 
   async checkboxConfig(fullName) {

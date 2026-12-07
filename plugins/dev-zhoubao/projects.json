@@ -1,0 +1,38 @@
+{
+  "_comment": "逻辑项目映射：把 GitLab 仓库聚合为用户认知中的业务项目。repos 为精确匹配（优先），patterns 为 glob 兜底（用于自动归组新仓库）。修改后需要重启插件或重新装载 profile。",
+  "_warning": "spom-magic-cude-frontend 的拼写是 cude，不是 cube。这是 GitLab 上的实际仓库名，不要'修正'它。",
+  "logicalProjects": [
+    {
+      "name": "魔方",
+      "description": "spom-magic-cube 系列（Python 识别引擎 / Java 后端 / 前端），含桥梁智能体、Excel 工具、企微集成等",
+      "repos": [
+        "spom-ai/spom-magic-cube-python",
+        "spom-ai/spom-magic-cube",
+        "spom-ai/spom-magic-cude-frontend"
+      ],
+      "patterns": [
+        "spom-ai/spom-magic-cu*"
+      ]
+    },
+    {
+      "name": "buildo",
+      "description": "xbuilder 系列（低代码平台 / 网关 / 消息中心 / 权限中台）",
+      "repos": [
+        "buildo/xbuilder-service"
+      ],
+      "patterns": [
+        "buildo/*",
+        "*xbuilder*"
+      ]
+    },
+    {
+      "name": "桥梁工作台",
+      "repos": [
+        "spom-bridge/spom-bridge"
+      ],
+      "patterns": [
+        "spom-bridge/*"
+      ]
+    }
+  ]
+}

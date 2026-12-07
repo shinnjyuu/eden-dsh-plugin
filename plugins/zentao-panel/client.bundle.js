@@ -4,9 +4,9 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const primitives = require('@deepseek-ai/dsh-client-ui-primitives/client');
-    const { Button, ImageLightbox, Modal, Switch } = primitives;
-    function createPanelUI(React, primitives, iconSource) {
-      const { Button, Modal, StateDot } = primitives;
+    const { Button, ImageLightbox, Switch } = primitives;
+    function createPanelUI(React, primitives, iconPath) {
+      const { Button, Modal } = primitives;
       const h = React.createElement;
       const words = {
         zh: {
@@ -16,12 +16,9 @@ window.__ModuleLoader__.load({
           'service.needs-auth': '需要重新登录',
           'service.error': '无法检查连接',
           'service.unreachable': '暂时无法连接，请检查网络后重试。',
-          'service.connect': '连接',
+          'service.connect': '连接设置',
           'service.retry': '重试',
           'service.back': '返回列表',
-          'service.sendToChat': '发送到对话',
-          'service.commandCopied': '已复制命令，粘贴到对话输入框回车即可',
-          'service.commandCopyFailed': '复制失败，可手动复制命令',
         },
         en: {
           'service.checking': 'Checking connection…',
@@ -30,12 +27,9 @@ window.__ModuleLoader__.load({
           'service.needs-auth': 'Sign in again',
           'service.error': 'Could not check the connection',
           'service.unreachable': 'The service could not be reached. Check your network and try again.',
-          'service.connect': 'Connect',
+          'service.connect': 'Connection settings',
           'service.retry': 'Retry',
           'service.back': 'Back to list',
-          'service.sendToChat': 'Send to chat',
-          'service.commandCopied': 'Command copied. Paste it in the composer and press Enter.',
-          'service.commandCopyFailed': 'Copy failed. You can copy the command manually.',
         },
       };
 
@@ -83,9 +77,9 @@ window.__ModuleLoader__.load({
       }
 
       function Icon({ size = 18 }) {
-        return h('img', {
-          className: 'eden-service-icon', src: iconSource, alt: '', width: size, height: size, draggable: false,
-        });
+        return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+          stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round',
+          'aria-hidden': true }, h('path', { d: iconPath }));
       }
 
       function Field({ as = 'input', className, ...props }) {
@@ -95,43 +89,132 @@ window.__ModuleLoader__.load({
         });
       }
 
-      function SendToChat({ t, command }) {
-        const [result, setResult] = React.useState(null);
-        async function copy() {
-          try {
-            await navigator.clipboard.writeText(command);
-            setResult('service.commandCopied');
-          } catch {
-            setResult('service.commandCopyFailed');
+      async function openChatWithPrompt(ctx, text) {
+        const doc = globalThis.document;
+        ctx.layout?.selectPanel?.(null);
+        let pendingInput;
+        for (let frame = 0; doc && frame < 16; frame++) {
+          await new Promise(resolve => (globalThis.requestAnimationFrame ?? setTimeout)(resolve));
+          if (ctx.layout?.panelInfo?.getSnapshot().activePanelId != null) return 'cancelled';
+          // Eden's right bar can host a second conversation. Only edit the main occurrence.
+          const main = doc.querySelector('.eden-dsh-content');
+          if (main?.hasAttribute('data-global-panel')) continue;
+          const scope = main ?? doc;
+          const surface = Array.from(scope.querySelectorAll('[data-conversation-content]:not([data-conversation-variant="embedded"])'))
+            .find(node => node.getClientRects().length && !node.closest('[inert]'));
+          const id = surface?.dataset.conversationSession;
+          const binding = id && ctx.sessions?.binding?.(id);
+          const input = binding && ctx.conversation?.input?.for?.(binding.ctx);
+          pendingInput = input;
+          const selector = '[data-composer-input][contenteditable="true"], textarea[data-composer-input], [data-composer-card] textarea';
+          const editor = (surface ?? main)?.querySelector(selector) ?? (!main && !surface ? doc.querySelector(selector) : null);
+          if (!editor?.getClientRects().length || editor.disabled || editor.readOnly || editor.closest('[inert], [data-conversation-variant="embedded"]')) continue;
+          if (input) {
+            try {
+              input.setDraft(text);
+              input.focus();
+              return 'prefilled';
+            } catch { /* The Work input remounted; use the visible editor below. */ }
           }
+          if (editor.tagName === 'TEXTAREA') {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, text);
+            editor.dispatchEvent(new Event('input', { bubbles: true }));
+            editor.dispatchEvent(new Event('change', { bubbles: true }));
+            editor.focus();
+            editor.setSelectionRange(text.length, text.length);
+          } else {
+            editor.textContent = text;
+            editor.dispatchEvent(new Event('input', { bubbles: true }));
+            editor.focus();
+            const range = doc.createRange();
+            range.selectNodeContents(editor);
+            range.collapse(false);
+            const selection = doc.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }
+          return 'prefilled';
         }
-        return h('div', { className: 'eden-service-send-chat' },
-          h('button', { type: 'button', className: 'eden-service-action-button', onClick: copy }, t('service.sendToChat')),
-          h('span', { role: 'status', className: 'eden-service-send-hint' }, result ? t(result) : null),
-          result === 'service.commandCopyFailed' ? h('code', null, command) : null,
-        );
+        if (pendingInput) {
+          try {
+            pendingInput.setDraft(text);
+            pendingInput.focus();
+            return 'prefilled';
+          } catch { /* The conversation may have closed while mounting. */ }
+        }
+        await globalThis.navigator.clipboard.writeText(text);
+        return 'copied';
       }
 
-      function PanelHeader({ t, title, subtitle, state, onConnect, refreshLabel, onRefresh, refreshing = false, extra = null }) {
-        const { status, connection } = state;
-        const name = connection?.account ?? connection?.username;
-        return h(React.Fragment, null,
-          h('style', null, styles),
-          h('header', { className: 'eden-service-head' },
-            h('div', { className: 'eden-service-heading' },
-              h('span', { className: 'eden-service-mark', 'aria-hidden': true }, h(Icon, { size: 24 })),
-              h('div', null, h('h1', null, title), subtitle ? h('p', null, subtitle) : null)),
-            h('div', { className: 'eden-service-actions' },
-              status !== 'checking'
-                ? h('span', { className: 'eden-service-status' },
-                    h(StateDot, { state: status === 'ready' ? 'done' : status === 'error' ? 'error' : 'warning' }),
-                    status === 'ready' && name ? name : t('service.' + status))
-                : null,
-              extra,
-              h(Button, { variant: 'outline', size: 'sm', onClick: onConnect, disabled: status === 'checking' }, t('service.connect')),
-              onRefresh && status === 'ready'
-                ? h(Button, { variant: 'outline', size: 'sm', onClick: onRefresh, disabled: refreshing }, refreshLabel)
-                : null)));
+      function DiscussInChat({ ctx, prompt, label = '去对话中讨论', secondary = false, onOpen }) {
+        async function open() {
+          onOpen?.();
+          let copied = false;
+          try {
+            if (await openChatWithPrompt(ctx, prompt) !== 'copied') return;
+            copied = true;
+          } catch { /* Offer selectable text when clipboard access is unavailable. */ }
+          if (!globalThis.document) return;
+          // The button has unmounted after navigation. Show the hint on Work itself.
+          const hint = document.createElement('div');
+          hint.setAttribute('role', 'status');
+          hint.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9999;background:#18181b;color:white;border-radius:6px;padding:8px 14px';
+          hint.textContent = copied ? '已复制提示词，可粘贴到对话。' : '预填失败，可手动复制提示词。';
+          if (!copied) {
+            const field = document.createElement('textarea');
+            field.value = prompt;
+            field.readOnly = true;
+            hint.append(field);
+          }
+          document.body.append(hint);
+          setTimeout(() => hint.remove(), 8000);
+        }
+        return h('button', { type: 'button', className: secondary ? 'ep-button' : 'ep-button ep-primary', disabled: !prompt, onClick: open }, label);
+      }
+
+      function Segment({ options, value, onChange }) {
+        return h('div', { className: 'ep-segment' }, options.map(([id, label]) =>
+          h('button', { key: id, type: 'button', 'aria-pressed': value === id, onClick: () => onChange(id) }, label)));
+      }
+
+      function BrowseBar({ tabs, counts, view, setView, query, setQuery, placeholder }) {
+        return h('div', { className: 'ep-subbar' },
+          h('div', { className: 'ep-tabs' }, tabs.map(([id, label]) =>
+            h('button', { type: 'button', key: id, 'aria-pressed': view === id, onClick: () => setView(id) },
+              label, h('small', null, counts?.[id] ?? '–')))),
+          h('input', { type: 'search', placeholder, 'aria-label': placeholder, value: query,
+            onChange: event => setQuery(event.target.value) }));
+      }
+
+      function PanelHeader({ t, title, controls, action, state, onConnect, refreshLabel = '刷新', onRefresh }) {
+        return h(React.Fragment, null, h('style', null, styles),
+          h('header', { className: 'ep-head' },
+            h('h1', null, title), controls,
+            h('div', { className: 'ep-actions' },
+              h('button', { type: 'button', className: 'ep-button', onClick: onConnect,
+                title: t('service.' + state.status), disabled: state.status === 'checking' },
+                h('i', { className: 'ep-dot', 'data-state': state.status }), t('service.connect')),
+              h('button', { type: 'button', className: 'ep-button', disabled: state.status !== 'ready', onClick: onRefresh }, refreshLabel), action)));
+      }
+
+      function useRead(api, action, args, revision = 0) {
+        const key = args == null ? null : JSON.stringify(args);
+        const [result, setResult] = React.useState({});
+        React.useEffect(() => {
+          if (key === null) return;
+          const controller = new AbortController();
+          const accept = data => {
+            if (!controller.signal.aborted) setResult({ action, key, revision, ...data });
+          };
+          api(action, JSON.parse(key), controller.signal).then(value => accept({ value }), error => accept({ error: error.message }));
+          return () => controller.abort();
+        }, [api, action, key, revision]);
+        return result.action === action && result.key === key && result.revision === revision ? result : { loading: key !== null };
+      }
+
+      function ReadState({ read }) {
+        return read.error ? h('p', { className: 'ep-notice', role: 'alert' }, read.error)
+          : read.loading ? h('p', { className: 'ep-notice', role: 'status' }, '正在读取…') : null;
       }
 
       function EmptyState({ title, children, action, alert = false }) {
@@ -143,7 +226,7 @@ window.__ModuleLoader__.load({
         if (state.status === 'ready') return null;
         if (state.status === 'checking') {
           return h('div', { className: 'eden-service-loading', role: 'status', 'aria-busy': true },
-            h('span', { className: 'eden-service-status' }, h(StateDot, { state: 'ongoing' }), t('service.checking')),
+            h('span', { className: 'eden-service-status' }, h('i', { className: 'ep-dot' }), t('service.checking')),
             h('div', { className: 'eden-service-placeholders', 'aria-hidden': true },
               h('div', null), h('div', null)));
         }
@@ -207,138 +290,19 @@ window.__ModuleLoader__.load({
         }, t('service.back')) : null;
       }
 
-      const styles = ".eden-service-panel {\n  container: eden-service-panel / inline-size;\n  color: var(--dsw-alias-label-primary);\n  background: var(--dsw-alias-bg-base);\n}\n.eden-service-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 12px 20px;\n  margin-bottom: 18px;\n}\n.eden-service-heading, .eden-service-actions, .eden-service-status {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  min-width: 0;\n}\n.eden-service-heading h1 {\n  margin: 0;\n  font-size: 20px;\n  font-weight: 600;\n  line-height: 1.35;\n}\n.eden-service-heading p {\n  margin: 3px 0 0;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 13px;\n}\n.eden-service-actions { flex-wrap: wrap; gap: 8px; }\n.eden-service-status { gap: 5px; font-size: 12px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }\n.eden-service-mark {\n  flex: none;\n  display: grid;\n  place-items: center;\n  width: 38px;\n  height: 38px;\n  border-radius: 9px;\n  border: 1px solid var(--dsw-alias-border-l1);\n  background: var(--dsw-alias-bg-layer-1);\n}\n.eden-service-icon { display: block; flex: none; object-fit: contain; }\n.eden-service-loading, .eden-service-empty {\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 13px;\n}\n.eden-service-empty {\n  min-height: 148px;\n  padding: 22px 16px;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  gap: 10px;\n  text-align: center;\n  overflow-wrap: anywhere;\n}\n.eden-service-empty strong { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }\n.eden-service-empty p { margin: 0; line-height: 1.55; }\n.eden-service-placeholders {\n  margin-top: 12px;\n  display: grid;\n  grid-template-columns: minmax(170px, .42fr) minmax(0, 1fr);\n  gap: 12px;\n}\n.eden-service-placeholders > div {\n  min-height: 148px;\n  border-radius: 10px;\n  background: var(--dsw-alias-bg-layer-2);\n  border: 1px solid var(--dsw-alias-border-l1);\n}\n.eden-service-dialog { width: min(440px, calc(100vw - 36px)); }\n.eden-service-form { display: grid; gap: 12px; }\n.eden-service-form label { display: grid; gap: 5px; min-width: 0; }\n.eden-service-form label > span:first-child { color: var(--dsw-alias-label-secondary); }\n.eden-service-field {\n  display: block;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  min-height: 32px;\n  padding: 5px 8px;\n  border: 0.5px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md, 8px);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 13px;\n  line-height: 20px;\n}\n.eden-service-field::placeholder { color: var(--dsw-alias-label-tertiary); }\n.eden-service-field:disabled { opacity: 0.6; }\ntextarea.eden-service-field { min-height: 60px; resize: vertical; }\n:is(.eden-service-panel, [role=\"dialog\"]) .eden-service-field:focus {\n  border-color: var(--dsw-alias-state-business-primary);\n  outline: 2px solid var(--dsw-alias-state-business-primary);\n  outline-offset: -2px;\n}\n.eden-service-form-error {\n  margin: 0;\n  color: var(--dsw-alias-state-error-primary);\n  overflow-wrap: anywhere;\n}\n.eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n.eden-service-send-chat { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; }\n.eden-service-action-button {\n  border: 0.5px solid var(--dsw-alias-border-l2);\n  border-radius: 8px;\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  padding: 7px 14px;\n  font-size: 13px;\n  line-height: 20px;\n  cursor: pointer;\n}\n@media (hover: hover) {\n  .eden-service-action-button:hover {\n    border-color: var(--dsw-alias-brand-primary);\n    color: var(--dsw-alias-brand-primary);\n  }\n}\n.eden-service-send-hint { color: var(--dsw-alias-label-secondary); font-size: 12px; }\n.eden-service-send-chat code { flex-basis: 100%; overflow-wrap: anywhere; user-select: text; }\n.eden-service-panel .eden-service-back { display: none; }\n@container eden-service-panel (max-width: 700px) {\n  .eden-service-placeholders, .eden-service-split { grid-template-columns: minmax(0, 1fr); }\n  .eden-service-placeholders > :last-child { display: none; }\n  .eden-service-split[data-detail-open='true'] > .eden-service-list,\n  .eden-service-split[data-detail-open='false'] > .eden-service-detail {\n    display: none;\n  }\n  .eden-service-split > .eden-service-detail { width: 100%; box-sizing: border-box; }\n  .eden-service-split .eden-service-back { display: inline-flex; margin: 6px 6px 0; }\n}\n";
-      return { words, Icon, Field, SendToChat, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
+      const styles = ".eden-service-panel, .ep-log-dialog {\n  --ep-bg: var(--dsw-alias-bg-base, #fff);\n  --ep-subtle: var(--dsw-alias-bg-layer-2, #f8f8f9);\n  --ep-line: var(--dsw-alias-border-l1, #ebebee);\n  --ep-ink: var(--dsw-alias-label-primary, #18181b);\n  --ep-secondary: var(--dsw-alias-label-secondary, #52525b);\n  color: var(--ep-ink);\n  background: var(--ep-bg);\n  font: 13px/1.5 system-ui, sans-serif;\n}\n.eden-service-panel { container: eden-service-panel / inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; }\n.eden-service-panel *, .ep-log-dialog * { box-sizing: border-box; }\n.ep-head, .ep-subbar, .ep-actions, .ep-segment, .ep-tabs, .ep-meta { display: flex; align-items: center; gap: 8px; }\n.ep-head, .ep-subbar { flex: none; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--ep-line); }\n.ep-head { min-height: 52px; padding-block: 6px; gap: 12px; }\n.ep-head h1 { font-size: 17px; line-height: 1.3; margin: 0; font-weight: 600; }\n.ep-actions { margin-inline-start: auto; flex-wrap: wrap; }\n.ep-head select, .ep-subbar input, .ep-button {\n  border: 1px solid var(--ep-line); border-radius: 7px; background: var(--ep-bg); color: var(--ep-ink);\n  height: 30px; padding: 0 10px; font: inherit; font-size: 12px;\n}\n.ep-head select { width: 145px; max-width: 100%; background: var(--ep-subtle); }\n.ep-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; cursor: pointer; }\n.ep-button:hover { background: var(--ep-subtle); }\n.ep-button.ep-primary { background: var(--ep-ink); color: var(--ep-bg); border-color: var(--ep-ink); }\n.ep-button:disabled { opacity: .5; cursor: default; }\n.ep-segment { padding: 2px; gap: 1px; border-radius: 7px; background: var(--ep-subtle); }\n.ep-segment button, .ep-tabs button { background: transparent; border: 0; color: var(--ep-secondary); font: inherit; font-size: 12px; cursor: pointer; }\n.ep-segment button { padding: 4px 10px; border-radius: 5px; }\n.ep-segment button[aria-pressed=true] { background: var(--ep-bg); color: var(--ep-ink); }\n.ep-subbar { min-height: 40px; justify-content: space-between; }\n.ep-tabs { gap: 0; }\n.ep-tabs button { height: 39px; padding: 0 9px; border-bottom: 2px solid transparent; }\n.ep-tabs button[aria-pressed=true] { border-bottom-color: var(--ep-ink); color: var(--ep-ink); }\n.ep-tabs small { margin-inline-start: 5px; font-variant-numeric: tabular-nums; }\n.ep-subbar input { width: min(220px,100%); }\n.ep-split, .ep-week { display: grid; grid-template-columns: minmax(200px, min(37%,380px)) minmax(0,1fr); flex: 1; min-height: 0; }\n.ep-week { grid-template-columns: minmax(180px,min(35%,300px)) minmax(0,1fr); }\n.ep-list, .ep-stats { border-right: 1px solid var(--ep-line); overflow: auto; }\n.ep-row { display: grid; gap: 5px; width: 100%; padding: 11px 18px; background: transparent; color: inherit; font: inherit;\n  text-align: start; cursor: pointer; border: 0; border-bottom: 1px solid var(--ep-line); overflow-wrap: anywhere; }\n.ep-row:hover, .ep-row[aria-pressed=true] { background: var(--ep-subtle); }\n.ep-row[aria-pressed=true] { box-shadow: inset 2px 0 var(--ep-ink); }\n.ep-row strong { font-weight: 550; }\n.ep-meta, .ep-notice, .ep-detail h3, .ep-stats h3 { color: var(--ep-secondary); font-size: 12px; }\n.ep-meta { flex-wrap: wrap; gap: 4px 8px; }\n.ep-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }\n.ep-dot[data-state]:not([data-state=ready]) { background: transparent; border: 1px solid currentColor; }\n.ep-pill { background: var(--ep-subtle); color: var(--ep-secondary); border-radius: 4px; padding: 1px 6px; font-size: 11px; }\n.ep-detail, .ep-stats, .ep-commits { overflow: auto; min-width: 0; padding: 20px 26px; overflow-wrap: anywhere; }\n.ep-detail h2 { margin: 6px 0; font-size: 17px; line-height: 1.45; }\n.ep-detail h3, .ep-stats h3 { margin: 18px 0 7px; }\n.ep-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--ep-line); }\n.ep-line, .ep-commit { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--ep-line); }\n.ep-line > :first-child { flex: 1; }\n.ep-notice, .eden-service-loading { padding: 8px 18px; margin: 0; }\n.ep-log-dialog { width: min(760px,92vw); }\n.ep-log { margin: 0; max-height: 55vh; overflow: auto; padding: 14px; border-radius: 7px; background: #18181b; color: #e4e4e7; font: 12px/1.65 ui-monospace, Consolas, monospace; }\n.ep-stats strong { font-size: 23px; }\n.ep-distribution { margin-block: 16px; }\n.ep-distribution label, .ep-group { display: flex; justify-content: space-between; gap: 8px; }\n.ep-track { margin-top: 6px; height: 5px; background: var(--ep-subtle); border-radius: 4px; overflow: hidden; }\n.ep-track > div { height: 100%; background: var(--ep-ink); }\n.ep-group { border-bottom: 1px solid var(--ep-line); padding-bottom: 6px; margin: 0; font-size: 13px; }\n.ep-commits section + section { margin-top: 18px; }\n.ep-commit { display: grid; grid-template-columns: 65px minmax(0,1fr) auto; }\n.ep-commit code, .ep-commit time { font-size: 11px; color: var(--ep-secondary); }\n:is(.eden-service-panel, .ep-log-dialog) :focus-visible { outline: 2px solid var(--ep-ink); outline-offset: -2px; }\n.eden-service-panel .eden-service-back { display: none; }\n@container eden-service-panel (max-width: 650px) {\n  .ep-head, .ep-subbar { padding-inline: 10px; gap: 4px; }\n  .ep-subbar input { margin-block: 4px; }\n  .ep-split { grid-template-columns: 1fr; }\n  .ep-split[data-detail-open=true] .ep-list, .ep-split[data-detail-open=false] .ep-detail { display: none; }\n  .ep-split .eden-service-back { display: inline-flex; margin-bottom: 8px; }\n  .ep-week { display: block; overflow: auto; }\n  .ep-stats { border: 0; border-bottom: 1px solid var(--ep-line); }\n  .ep-detail, .ep-stats, .ep-commits { padding: 16px; }\n}\n.eden-service-loading, .eden-service-empty {\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 13px;\n}\n.eden-service-empty {\n  min-height: 148px;\n  padding: 22px 16px;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  gap: 10px;\n  text-align: center;\n  overflow-wrap: anywhere;\n}\n.eden-service-empty strong { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }\n.eden-service-empty p { margin: 0; line-height: 1.55; }\n.eden-service-placeholders {\n  margin-top: 12px;\n  display: grid;\n  grid-template-columns: minmax(170px, .42fr) minmax(0, 1fr);\n  gap: 12px;\n}\n.eden-service-placeholders > div {\n  min-height: 148px;\n  border-radius: 10px;\n  background: var(--dsw-alias-bg-layer-2);\n  border: 1px solid var(--dsw-alias-border-l1);\n}\n.eden-service-dialog { width: min(440px, calc(100vw - 36px)); }\n.eden-service-form { display: grid; gap: 12px; }\n.eden-service-form label { display: grid; gap: 5px; min-width: 0; }\n.eden-service-form label > span:first-child { color: var(--dsw-alias-label-secondary); }\n.eden-service-field {\n  display: block;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  min-height: 32px;\n  padding: 5px 8px;\n  border: 1px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md, 8px);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 13px;\n  line-height: 20px;\n}\n.eden-service-field::placeholder { color: var(--dsw-alias-label-tertiary); }\n.eden-service-field:disabled { opacity: 0.6; }\ntextarea.eden-service-field { min-height: 60px; resize: vertical; }\n:is(.eden-service-panel, [role=\"dialog\"]) .eden-service-field:focus {\n  border-color: var(--dsw-alias-label-primary, #18181b);\n  outline: 2px solid var(--dsw-alias-label-primary, #18181b);\n  outline-offset: -2px;\n}\n.eden-service-form-error {\n  margin: 0;\n  color: var(--dsw-alias-label-primary, #18181b);\n  overflow-wrap: anywhere;\n}\n.eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n\n.zentao-steps { overflow-wrap: anywhere; line-height: 1.7; }\n.zentao-steps table { display: block; overflow: auto; }\n.zentao-image-button { display: inline-flex; max-width: 100%; border: 0; padding: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }\n.zentao-image-button img { object-fit: contain; max-width: 100%; height: auto; max-height: 320px; }\n.zentao-attachment-frame img { max-width: 120px; max-height: 80px; }\n.zentao-attachments { margin-top: 16px; }\n.zentao-attachment-grid, .zentao-history-entry { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }\n.zentao-attachment { display: grid; gap: 3px; }\n.zentao-history-list { list-style: none; margin: 0; padding: 0; }\n.zentao-history-item { margin-block: 10px; border-left: 1px solid var(--ep-line); padding-left: 12px; }\n.zentao-history-entry, .zentao-attachment-name { font-size: 12px; color: var(--ep-secondary); }\n";
+      return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
     }
-    const panel = createPanelUI(React, primitives, "data:image/png;base64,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");
+    const panel = createPanelUI(React, primitives, "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 12l3 3 5-6");
     const h = React.createElement;
 
-    const NS = 'zentao.panel';
-    const PANEL_ID = 'zentao';
+    const ns = 'zentao.panel';
+    const panelId = 'zentao';
     const API_URL = '/zentao-api';
     const FILE_PREFIX = '/zentao-api/file/';
-    const PAGE_BUG_LIMIT = 200;
-    /** Kinds of records browsable in this panel. */
-    const ENTITIES = ['bugs', 'stories'];
-
-    /**
-     * In-page focus channel shared by the chat tool cards and this panel.
-     * A chat card asks the panel to reveal one record; the request survives
-     * until the panel mounts, so a card clicked while the panel is closed
-     * still lands on the right record.
-     */
-    const focusChannel = (() => {
-      let pending = null;
-      const listeners = new Set();
-      return {
-        request(target) {
-          pending = target;
-          for (const listener of listeners) {
-            try { listener(target); } catch { /* one bad listener must not break others */ }
-          }
-        },
-        peek() { return pending; },
-        clear() { pending = null; },
-        subscribe(listener) {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-      };
-    })();
-
-    /**
-     * In-page channel for story drafts pushed from chat tool cards. A draft
-     * survives until the panel mounts, so clicking a card while the panel is
-     * closed still lands on a prefilled form.
-     */
-    const draftChannel = (() => {
-      let pending = null;
-      const listeners = new Set();
-      return {
-        request(draft) {
-          pending = draft;
-          for (const listener of listeners) {
-            try { listener(draft); } catch { /* one bad listener must not break others */ }
-          }
-        },
-        peek() { return pending; },
-        clear() { pending = null; },
-        subscribe(listener) {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-      };
-    })();
-
     const zh = {
       ...panel.words.zh,
-      'panel.label': '禅道',
-      'title': '禅道',
-      'subtitle': '浏览禅道产品、Bug 与研发需求',
-      'product.label': '产品',
-      'product.all': '全部产品',
-      'entity.label': '类型',
-      'entity.bugs': 'Bug',
-      'entity.stories': '研发需求',
-      'statusFilter.label': '范围',
-      'statusFilter.unresolved': '未关闭',
-      'statusFilter.all': '全部',
-      'search.placeholder': '搜索编号或标题…',
-      'search.label': '搜索记录',
-      'filter.mine.on': '仅我的（{count}）',
-      'filter.mine.off': '仅我的（{count}）',
-      'card.bug': 'Bug',
-      'card.story': '需求',
-      'card.draft': '需求草稿',
-      'help.open': '使用说明',
-      'help.title': '禅道面板使用说明',
-      'help.close': '关闭',
-      'help.connect.title': '连接禅道',
-      'help.connect.body': '右上角「连接」填写服务器地址、账号、密码。\n要提需求或操作工单，请在连接设置中勾选「允许写操作」。',
-      'help.browse.title': '浏览与筛选',
-      'help.browse.body': '「类型」切换 Bug / 研发需求；「产品」可选单个产品或全部产品。\n范围（未关闭/全部）、「仅我的」、搜索编号或标题可组合过滤。\n点击列表行查看详情：状态字段、描述、验收标准、附件与历史记录。',
-      'help.create.title': '提需求（三种方式）',
-      'help.create.body': '① 面板：需求列表头点「提需求」，手动填写后保存（可存草稿）。\n② 对话草稿：在对话里描述需求，Agent 生成草稿卡，点「在面板中预填」检查后保存。\n③ 对话创建：让 Agent 直接创建，审批卡确认后写入禅道。\n评审人默认为产品配置的评审人，勾选「不需要评审」可跳过；附件请在创建后到禅道网页端补充（详情页有「在禅道中打开」）。',
-      'help.actions.title': '工单操作',
-      'help.actions.body': '详情底部操作栏：指派、解决（仅 Bug）、关闭、激活、备注。\n所有写操作需开启「允许写操作」；每次操作后自动回读确认。',
-      'help.chat.title': '与对话联动',
-      'help.chat.body': '详情页「发送到对话」复制 /zentao 命令到输入框。\n对话中的工单卡片点「在面板中打开」可跳回面板定位记录。',
-      'help.commands.title': '斜杠命令',
-      'help.commands.body': '/zentao <编号>：查看 Bug 或需求\n/zentao bug <编号> 或 /zentao story <编号>：指定类型查看\n/zentao-mine：汇总我名下未完成的 Bug 与需求\n/zentao-help：显示本说明',
-      'help.tips.title': '小提示',
-      'help.tips.body': '描述与验收标准按纯文本段落保存。\n优先级、类别等留空使用默认值（优先级 3、类别功能）。\n创建后详情会自动回读校验，未生效会明确报错。',
-      'card.total': '共 {total} 条',
-      'card.openInPanel': '在面板中打开',
-      'card.openFailed': '面板打开失败，请从侧栏打开禅道后重试。',
-      'command.mine': '与我相关的未完成事项',
-      'command.record': '工单详情',
-      'command.scope': '指派给我或由我创建',
-      'command.emptyGroup': '暂无未完成事项',
-      'command.unavailable': '结果不完整，完整数量未知',
-      'command.expand': '展开其余 {count} 条',
-      'command.savedCount': '此消息保存了 {shown}/{total} 条，重新运行命令可获取较新结果（每类最多保存 50 条）。',
-      'command.legacy': '历史文本摘要：未保存优先级等字段；展开仅显示当时已保存的记录。',
-      'command.legacyDetail': '此卡片根据历史文本还原，反映当时的工单摘要。',
-      'command.fallback': '无法解析此历史结果，已保留原文。',
-      'command.failed': '禅道查询失败，请重试。',
-      'card.assignee': '指派',
-      'card.product': '产品',
-      'card.files': '{count} 个附件',
-      'card.empty': '没有可展示的结构化结果',
-      'refresh': '刷新',
-      'refreshing': '刷新中…',
-      'list.label': '列表',
-      'list.count': '共 {total} 条，显示前 {shown} 条',
-      'list.truncated': '记录较多，仅显示最新 {shown} 条；用产品、范围或搜索缩小范围可查看其余记录。',
-      'list.incomplete': '部分产品读取失败，当前仅显示已读取的 {shown} 条，完整数量未知。',
-      'list.focusHint': '已从对话定位：#{id}（加载列表后高亮显示）',
-      'list.loading': '正在加载…',
-      'list.empty': '该产品暂无符合条件的记录',
-      'list.retry': '重试',
-      'detail.empty.title': '选择一条记录查看详情',
-      'detail.empty.body': '从左侧列表中选择，或刷新加载最新数据。',
-      'detail.loading': '正在加载详情…',
-      'detail.error': '加载失败：{message}',
+      'panel': '禅道',
       // connection settings
       'settings.title': '连接禅道',
       'settings.close': '关闭',
@@ -347,24 +311,11 @@ window.__ModuleLoader__.load({
       'settings.account': '账号',
       'settings.password': '密码',
       'settings.keepPassword': '留空保持现有密码',
-      'settings.allowWrites': '允许写操作（指派/解决/关闭/激活/备注/提需求）',
+      'settings.allowWrites': '允许写操作（Work 审批后创建需求或指派 Bug 并备注）',
       'settings.save': '保存并登录',
       'settings.saving': '正在验证…',
-      'settings.saved': '连接成功',
       'settings.cancel': '取消',
-      'settings.writesOn': '写操作已开启',
-      'settings.writesOff': '写操作已关闭',
       // write operations
-      'actions.label': '操作',
-      'actions.assign': '指派',
-      'actions.resolve': '解决',
-      'actions.close': '关闭',
-      'actions.activate': '激活',
-      'actions.comment': '备注',
-      'actions.commentPlaceholder': '备注内容（可选）',
-      'actions.commentRequired': '备注内容（必填，会记录到工单）',
-      'actions.assignedTo': '指派给',
-      'actions.resolution': '解决方案',
       'actions.resolution.fixed': '已解决',
       'actions.resolution.wontfix': '不予解决',
       'actions.resolution.duplicate': '重复 Bug',
@@ -372,22 +323,13 @@ window.__ModuleLoader__.load({
       'actions.resolution.willnotfix': '暂不解决',
       'actions.resolution.notrepro': '无法重现',
       'actions.resolution.bydesign': '设计如此',
-      'actions.closedReason': '关闭原因',
-      'actions.duplicateBug': '重复 Bug 编号',
       'actions.closedReason.done': '已完成',
       'actions.closedReason.duplicate': '重复',
       'actions.closedReason.postponed': '延期',
       'actions.closedReason.willnotdo': '不做',
       'actions.closedReason.cancel': '已取消',
       'actions.closedReason.bydesign': '设计如此',
-      'actions.execute': '确认执行',
-      'actions.cancel': '取消',
-      'actions.executing': '正在执行…',
-      'actions.success': '操作成功，工单已更新',
-      'actions.successComment': '备注已提交',
-      'actions.writesDisabled': '写操作未开启，请在「连接」设置中开启',
-      'actions.failed': '操作失败：{message}',
-      'history.title': '历史记录',
+      'history.title': '历史记录 / 备注',
       'history.jump': '查看历史',
       'history.empty': '暂无历史记录。',
       'history.unavailable': '当前禅道接口未返回历史记录。',
@@ -452,127 +394,11 @@ window.__ModuleLoader__.load({
       'meta.stage.verified': '已验收',
       'meta.stage.released': '已发布',
       'meta.stage.closed': '已关闭',
-      // create story
-      'create.button': '提需求',
-      'create.title': '提研发需求',
-      'create.product': '所属产品',
-      'create.product.required': '请选择产品',
-      'create.branch': '所属分支',
-      'create.module': '所属模块',
-      'create.plan': '所属计划',
-      'create.reviewer': '评审人',
-      'create.needNotReview': '不需要评审',
-      'create.assignedTo': '指派给',
-      'create.category': '类别',
-      'create.category.feature': '功能',
-      'create.category.interface': '接口',
-      'create.category.performance': '性能',
-      'create.category.safe': '安全',
-      'create.category.experience': '体验',
-      'create.category.improve': '改进',
-      'create.category.other': '其他',
-      'create.name': '研发需求名称',
-      'create.pri': '优先级',
-      'create.estimate': '预计工时',
-      'create.spec': '描述',
-      'create.verify': '验收标准',
-      'create.source': '来源',
-      'create.sourceNote': '来源备注',
-      'create.source.customer': '客户',
-      'create.source.user': '用户',
-      'create.source.po': '产品经理',
-      'create.source.market': '市场',
-      'create.source.service': '客服',
-      'create.source.operation': '运营',
-      'create.source.support': '技术支持',
-      'create.source.competitor': '竞争对手',
-      'create.source.partner': '合作伙伴',
-      'create.source.dev': '开发人员',
-      'create.source.tester': '测试人员',
-      'create.source.bug': 'Bug',
-      'create.source.forum': '论坛',
-      'create.source.other': '其他',
-      'create.mailto': '抄送给',
-      'create.keywords': '关键词',
-      'create.save': '保存',
-      'create.saveDraft': '保存草稿',
-      'create.saving': '正在提交…',
-      'create.cancel': '取消',
-      'create.hint': '描述与验收标准按纯文本段落保存；暂不支持上传附件和图片，可在创建后到禅道网页端补充。',
-      'create.writesDisabled': '写操作未开启，请在「连接」设置中开启后提需求',
-      'create.prefill': '在面板中预填',
-      'detail.openInZenTao': '在禅道中打开',
     };
 
     const en = {
       ...panel.words.en,
-      'panel.label': 'ZenTao',
-      'title': 'ZenTao',
-      'subtitle': 'Browse ZenTao products, bugs, and stories',
-      'product.label': 'Product',
-      'product.all': 'All products',
-      'entity.label': 'Type',
-      'entity.bugs': 'Bugs',
-      'entity.stories': 'Stories',
-      'statusFilter.label': 'Scope',
-      'statusFilter.unresolved': 'Unresolved',
-      'statusFilter.all': 'All',
-      'search.placeholder': 'Search id or title…',
-      'search.label': 'Search records',
-      'filter.mine.on': 'Mine only ({count})',
-      'filter.mine.off': 'Mine only ({count})',
-      'card.bug': 'Bug',
-      'card.story': 'Story',
-      'card.draft': 'Story draft',
-      'help.open': 'Help',
-      'help.title': 'ZenTao panel guide',
-      'help.close': 'Close',
-      'help.connect.title': 'Connect to ZenTao',
-      'help.connect.body': 'Click "Connect" (top right) and fill in the server URL, account, and password.\nTick "Allow write actions" in the connect dialog to create stories or update records.',
-      'help.browse.title': 'Browse & filter',
-      'help.browse.body': 'Switch between Bugs and Stories with "Type"; pick one product or all products.\nCombine scope (unclosed/all), "mine only", and id/title search.\nClick a row for details: fields, description, acceptance criteria, attachments, and history.',
-      'help.create.title': 'Create a story (three ways)',
-      'help.create.body': '1. Panel: click "New story" above the story list, fill the form, and save (drafts supported).\n2. Chat draft: describe the story in chat; the agent returns a draft card — click "Prefill in panel", review, and save.\n3. Chat creation: ask the agent to create it directly; confirm on the approval card.\nReviewers default to the configured product reviewers; tick "No review needed" to skip. Attachments: add them in the ZenTao web UI afterwards (see "Open in ZenTao" on the detail pane).',
-      'help.actions.title': 'Record actions',
-      'help.actions.body': 'Action bar at the bottom of the detail pane: assign, resolve (bugs), close, activate, comment.\nAll writes require "Allow write actions"; every action is verified by reading back.',
-      'help.chat.title': 'Chat integration',
-      'help.chat.body': '"Send to chat" on the detail pane copies a /zentao command into the composer.\nClick "Open in panel" on any chat card to jump back to the record.',
-      'help.commands.title': 'Slash commands',
-      'help.commands.body': '/zentao <id>: look up a bug or story\n/zentao bug <id> or /zentao story <id>: specific type\n/zentao-mine: my unfinished bugs and stories\n/zentao-help: show this guide',
-      'help.tips.title': 'Tips',
-      'help.tips.body': 'Description and acceptance criteria are saved as plain-text paragraphs.\nEmpty fields use defaults (priority 3, category feature).\nEvery creation is verified by reading back; failures are reported explicitly.',
-      'card.total': '{total} records',
-      'card.openInPanel': 'Open in panel',
-      'card.openFailed': 'Could not open the panel. Open ZenTao in the sidebar and retry.',
-      'command.mine': 'My related unfinished work',
-      'command.record': 'Record detail',
-      'command.scope': 'Assigned to me or created by me',
-      'command.emptyGroup': 'No unfinished records',
-      'command.unavailable': 'Incomplete result; full count unknown',
-      'command.expand': 'Show {count} more saved records',
-      'command.savedCount': 'This message saved {shown}/{total} records. Run the command again for a newer result (up to 50 per category).',
-      'command.legacy': 'Historical text summary: priority and other metadata were not saved; expansion shows saved records only.',
-      'command.legacyDetail': 'Restored from the historical text snapshot; this is not a live record.',
-      'command.fallback': 'Could not parse this historical result. Original text is preserved.',
-      'command.failed': 'ZenTao query failed. Please retry.',
-      'card.assignee': 'Assignee',
-      'card.product': 'Product',
-      'card.files': '{count} files',
-      'card.empty': 'No structured result to show',
-      'refresh': 'Refresh',
-      'refreshing': 'Refreshing…',
-      'list.label': 'List',
-      'list.count': '{total} total, showing first {shown}',
-      'list.truncated': 'Large result: showing the newest {shown} records only. Narrow by product, scope, or search to see the rest.',
-      'list.incomplete': 'Some products failed to load; showing {shown} loaded records, full count unknown.',
-      'list.focusHint': 'Focused from chat: #{id} (highlighted once the list loads)',
-      'list.loading': 'Loading…',
-      'list.empty': 'No records match in this product',
-      'list.retry': 'Retry',
-      'detail.empty.title': 'Select a record to see details',
-      'detail.empty.body': 'Pick one from the list, or refresh to load the latest data.',
-      'detail.loading': 'Loading detail…',
-      'detail.error': 'Failed to load: {message}',
+      'panel': 'ZenTao',
       'settings.title': 'Connect to ZenTao',
       'settings.close': 'Close',
       'settings.baseURL': 'Server URL',
@@ -580,23 +406,10 @@ window.__ModuleLoader__.load({
       'settings.account': 'Account',
       'settings.password': 'Password',
       'settings.keepPassword': 'Leave blank to keep the saved password',
-      'settings.allowWrites': 'Allow write actions (assign/resolve/close/activate/comment/create story)',
+      'settings.allowWrites': 'Allow approved Work story creation and bug handoffs',
       'settings.save': 'Save & sign in',
       'settings.saving': 'Verifying…',
-      'settings.saved': 'Connected',
       'settings.cancel': 'Cancel',
-      'settings.writesOn': 'Writes enabled',
-      'settings.writesOff': 'Writes disabled',
-      'actions.label': 'Actions',
-      'actions.assign': 'Assign',
-      'actions.resolve': 'Resolve',
-      'actions.close': 'Close',
-      'actions.activate': 'Activate',
-      'actions.comment': 'Comment',
-      'actions.commentPlaceholder': 'Comment (optional)',
-      'actions.commentRequired': 'Comment (required, recorded on the record)',
-      'actions.assignedTo': 'Assign to',
-      'actions.resolution': 'Resolution',
       'actions.resolution.fixed': 'Fixed',
       'actions.resolution.wontfix': "Won't fix",
       'actions.resolution.duplicate': 'Duplicate',
@@ -604,21 +417,12 @@ window.__ModuleLoader__.load({
       'actions.resolution.willnotfix': 'Will not fix',
       'actions.resolution.notrepro': 'Not reproducible',
       'actions.resolution.bydesign': 'By design',
-      'actions.closedReason': 'Close reason',
-      'actions.duplicateBug': 'Duplicate bug id',
       'actions.closedReason.done': 'Done',
       'actions.closedReason.duplicate': 'Duplicate',
       'actions.closedReason.postponed': 'Postponed',
       'actions.closedReason.willnotdo': 'Will not do',
       'actions.closedReason.cancel': 'Cancelled',
       'actions.closedReason.bydesign': 'By design',
-      'actions.execute': 'Confirm',
-      'actions.cancel': 'Cancel',
-      'actions.executing': 'Executing…',
-      'actions.success': 'Done, the record is updated',
-      'actions.successComment': 'Comment submitted',
-      'actions.writesDisabled': 'Writes are disabled — enable them in the Connect dialog',
-      'actions.failed': 'Failed: {message}',
       'history.title': 'History',
       'history.jump': 'View history',
       'history.empty': 'No history yet.',
@@ -684,56 +488,6 @@ window.__ModuleLoader__.load({
       'meta.stage.verified': 'Verified',
       'meta.stage.released': 'Released',
       'meta.stage.closed': 'Closed',
-      // create story
-      'create.button': 'New story',
-      'create.title': 'Create story',
-      'create.product': 'Product',
-      'create.product.required': 'Select a product',
-      'create.branch': 'Branch',
-      'create.module': 'Module',
-      'create.plan': 'Plan',
-      'create.reviewer': 'Reviewers',
-      'create.needNotReview': 'No review needed',
-      'create.assignedTo': 'Assign to',
-      'create.category': 'Category',
-      'create.category.feature': 'Feature',
-      'create.category.interface': 'Interface',
-      'create.category.performance': 'Performance',
-      'create.category.safe': 'Security',
-      'create.category.experience': 'Experience',
-      'create.category.improve': 'Improvement',
-      'create.category.other': 'Other',
-      'create.name': 'Story title',
-      'create.pri': 'Priority',
-      'create.estimate': 'Estimate (hours)',
-      'create.spec': 'Description',
-      'create.verify': 'Acceptance criteria',
-      'create.source': 'Source',
-      'create.sourceNote': 'Source note',
-      'create.source.customer': 'Customer',
-      'create.source.user': 'User',
-      'create.source.po': 'Product owner',
-      'create.source.market': 'Market',
-      'create.source.service': 'Service',
-      'create.source.operation': 'Operation',
-      'create.source.support': 'Support',
-      'create.source.competitor': 'Competitor',
-      'create.source.partner': 'Partner',
-      'create.source.dev': 'Developer',
-      'create.source.tester': 'Tester',
-      'create.source.bug': 'Bug',
-      'create.source.forum': 'Forum',
-      'create.source.other': 'Other',
-      'create.mailto': 'CC',
-      'create.keywords': 'Keywords',
-      'create.save': 'Save',
-      'create.saveDraft': 'Save as draft',
-      'create.saving': 'Submitting…',
-      'create.cancel': 'Cancel',
-      'create.hint': 'Description and acceptance criteria are saved as plain-text paragraphs. Attachments are not supported here; add them in the ZenTao web UI after creating.',
-      'create.writesDisabled': 'Writes are disabled — enable them in the Connect dialog to create stories',
-      'create.prefill': 'Prefill in panel',
-      'detail.openInZenTao': 'Open in ZenTao',
     };
 
     /** One JSON call through the Host proxy route. */
@@ -781,7 +535,7 @@ window.__ModuleLoader__.load({
     );
     const RICH_TEXT_OMIT = new Set(['script', 'style', 'iframe', 'object', 'embed', 'template', 'noscript', 'form']);
     const RICH_TEXT_STYLE = [
-      'color', 'backgroundColor', 'fontSize', 'fontStyle', 'fontWeight', 'lineHeight',
+      'fontSize', 'fontStyle', 'fontWeight', 'lineHeight',
       'textAlign', 'textDecoration', 'verticalAlign', 'whiteSpace', 'paddingLeft', 'width',
     ];
 
@@ -834,94 +588,17 @@ window.__ModuleLoader__.load({
       return new Date(parsed).toLocaleString();
     }
 
-    /** CSS for the whole panel: theme tokens only. */
-    function PanelStyles() {
-      return h('style', { dangerouslySetInnerHTML: { __html: CSS } });
-    }
-
-    function Chip({ tone, children }) {
-      return h('span', { className: `zentao-chip zentao-chip-${tone}` }, children);
-    }
-
-    function statusChip(t, status) {
-      const key = `meta.status.${status}`;
-      const known = zh[key] !== undefined;
-      const label = known ? t(key) : String(status ?? '-');
-      const tone = status === 'closed' ? 'idle'
-        : status === 'resolved' || status === 'verified' || status === 'released' ? 'success'
-        : status === 'draft' ? 'idle'
-        : 'warn';
-      return h(Chip, { tone }, label);
-    }
-
-    function stageChip(t, stage) {
-      if (stage === null || stage === undefined || stage === '') return null;
-      const key = `meta.stage.${stage}`;
-      const known = zh[key] !== undefined;
-      const label = known ? t(key) : String(stage);
-      const tone = stage === 'closed' ? 'idle' : stage === 'developed' || stage === 'tested' || stage === 'verified' || stage === 'released' ? 'success' : 'warn';
-      return h(Chip, { tone }, label);
-    }
-
-    function levelChip(t, label, value) {
-      if (value === null || value === undefined || value === '') return null;
-      const tone = Number(value) === 1 ? 'error' : Number(value) === 2 ? 'warn' : 'idle';
-      return h(Chip, { tone }, `${label} ${value}`);
-    }
-
-    /** One record row in the list pane. */
-    function RecordRow({ t, entity, record, selected, onSelect }) {
-      const chips = entity === 'stories'
-        ? [statusChip(t, record.status), stageChip(t, record.stage), levelChip(t, t('field.pri'), record.pri)]
-        : [statusChip(t, record.status), levelChip(t, t('field.severity'), record.severity), levelChip(t, t('field.pri'), record.pri)];
-      return h('button', {
-        type: 'button',
-        className: `zentao-row${selected ? ' zentao-row-selected' : ''}`,
-        'aria-label': `#${record.id} ${record.title}`,
-        'aria-pressed': selected,
-        onClick: () => onSelect(record.id),
-      },
-        h('span', { className: 'zentao-row-id' }, `#${record.id}`),
-        h('span', { className: 'zentao-row-main' },
-          h('span', { className: 'zentao-row-title' }, record.title),
-          h('span', { className: 'zentao-row-meta' },
-            ...chips,
-            record.assignedTo ? h('span', { className: 'zentao-row-assignee' }, `→ ${record.assignedTo}`) : null,
-          ),
-        ),
-      );
-    }
-
-    /** Shared help sections; rendered in the panel dialog and the /zentao-help card. */
-    const HELP_SECTIONS = ['connect', 'browse', 'create', 'actions', 'chat', 'commands', 'tips'];
-    function HelpContent({ t }) {
-      return h('div', { className: 'zentao-help' },
-        HELP_SECTIONS.map(section => h('section', { key: section, className: 'zentao-help-section' },
-          h('h3', { className: 'zentao-help-heading' }, t(`help.${section}.title`)),
-          h('ul', { className: 'zentao-help-list' },
-            t(`help.${section}.body`).split('\n').map((line, index) => h('li', { key: index }, line))))));
-    }
-
-    function HelpDialog({ t, onClose }) {
-      return h(Modal, {
-        open: true, title: t('help.title'), closeLabel: t('help.close'), onClose,
-        className: 'eden-service-dialog zentao-help-dialog',
-        footer: h(Button, { variant: 'outline', onClick: onClose }, t('help.close')),
-      }, h(HelpContent, { t }));
-    }
-
-    /** Connection settings dialog: server URL, account, password, write switch. */
     function ConnectionDialog({ t, status, needsAuth, message, onClose, onSaved }) {
       const [baseURL, setBaseURL] = React.useState(status?.baseURL ?? '');
       const [account, setAccount] = React.useState(status?.account ?? '');
       const [password, setPassword] = React.useState('');
-      const [allowWrites, setAllowWrites] = React.useState(status?.allowWrites ?? false);
+      const [allowWrites, setAllowWrites] = React.useState(status?.allowWrite ?? status?.allowWrites ?? false);
       const requiresPassword = needsAuth || !status?.configured || baseURL !== status.baseURL || account !== status.account;
       return h(panel.ConnectionForm, {
         title: t('settings.title'), closeLabel: t('settings.close'), cancelLabel: t('settings.cancel'),
         saveLabel: t('settings.save'), savingLabel: t('settings.saving'), onClose, onSaved, message,
         disabled: !baseURL.trim() || !account.trim() || (requiresPassword && !password),
-        onSave: signal => api('saveConnection', { baseURL, account, password: password || undefined, allowWrites }, signal),
+        onSave: signal => api('saveConnection', { baseURL, account, password: password || undefined, allowWrite: allowWrites }, signal),
       }, busy => h(React.Fragment, null,
         h('label', null, h('span', null, t('settings.baseURL')), h(panel.Field, {
           name: 'baseURL', required: true, disabled: busy, value: baseURL, placeholder: t('settings.baseURL.hint'),
@@ -939,285 +616,6 @@ window.__ModuleLoader__.load({
         h('div', { className: 'eden-service-form-switch' },
           h('span', null, t('settings.allowWrites')),
           h(Switch, { label: t('settings.allowWrites'), checked: allowWrites, disabled: busy, onChange: setAllowWrites }))));
-    }
-
-    /** Option lists mirroring the ZenTao story form's lang lists. */
-    const STORY_CATEGORIES = ['feature', 'interface', 'performance', 'safe', 'experience', 'improve', 'other'];
-    const STORY_SOURCES = ['customer', 'user', 'po', 'market', 'service', 'operation', 'support', 'competitor', 'partner', 'dev', 'tester', 'bug', 'forum', 'other'];
-    const STORY_PRIORITIES = ['1', '2', '3', '4'];
-
-    /** "realname (account)" when the real name is known, else the account. */
-    function accountLabel(users, account) {
-      const user = (users ?? []).find(item => item.account === account);
-      return user && user.realname && user.realname !== account ? `${user.realname} (${account})` : account;
-    }
-
-    /** Web URL of one record's ZenTao page (query form works in every URL mode). */
-    function zentaoPageUrl(baseURL, module, id) {
-      return baseURL ? `${String(baseURL).replace(/\/+$/, '')}/index.php?m=${module}&f=view&${module}ID=${id}` : null;
-    }
-
-    /**
-     * "提需求" dialog. Fields follow the ZenTao web form's order. Product
-     * pickers (modules, plans, reviewers, branches) reload when the product
-     * changes and cancel on the way out; reviewers default to the product's
-     * configured list.
-     */
-    function CreateStoryDialog({ t, products, productId, initial, onClose, onCreated }) {
-      const init = initial ?? {};
-      const [product, setProduct] = React.useState(
-        typeof productId === 'number' ? String(productId)
-          : Number(init.productId) > 0 ? String(init.productId) : '');
-      const [options, setOptions] = React.useState(null);
-      const [optionsError, setOptionsError] = React.useState(null);
-      const [branch, setBranch] = React.useState('');
-      const [module, setModule] = React.useState('');
-      const [plan, setPlan] = React.useState('');
-      const [reviewer, setReviewer] = React.useState([]);
-      const [needNotReview, setNeedNotReview] = React.useState(false);
-      const [assignedTo, setAssignedTo] = React.useState(String(init.assignedTo ?? ''));
-      const [category, setCategory] = React.useState(STORY_CATEGORIES.includes(init.category) ? init.category : 'feature');
-      const [title, setTitle] = React.useState(String(init.title ?? ''));
-      const [pri, setPri] = React.useState(STORY_PRIORITIES.includes(String(init.pri)) ? String(init.pri) : '3');
-      const [estimate, setEstimate] = React.useState(init.estimate != null && init.estimate !== '' ? String(init.estimate) : '');
-      const [spec, setSpec] = React.useState(String(init.spec ?? ''));
-      const [verify, setVerify] = React.useState(String(init.verify ?? ''));
-      const [source, setSource] = React.useState(STORY_SOURCES.includes(init.source) ? init.source : '');
-      const [sourceNote, setSourceNote] = React.useState(String(init.sourceNote ?? ''));
-      const [mailto, setMailto] = React.useState(Array.isArray(init.mailto) ? init.mailto : []);
-      const [keywords, setKeywords] = React.useState(String(init.keywords ?? ''));
-      const [busy, setBusy] = React.useState(false);
-      const [error, setError] = React.useState(null);
-
-      React.useEffect(() => {
-        setOptions(null);
-        setOptionsError(null);
-        setBranch('');
-        setModule('');
-        setPlan('');
-        setReviewer(Array.isArray(init.reviewer) ? [...init.reviewer] : []);
-        setNeedNotReview(init.needNotReview === true);
-        if (!product) return undefined;
-        const request = new AbortController();
-        api('storyFormOptions', { productId: Number(product) }, request.signal).then(payload => {
-          if (request.signal.aborted) return;
-          setOptions(payload);
-          setReviewer(Array.isArray(init.reviewer) && init.reviewer.length > 0
-            ? [...init.reviewer]
-            : (payload.defaultReviewers ?? []));
-          if ((payload.branches ?? []).length > 0) setBranch(String(payload.branches[0].id));
-          if (init.module != null && (payload.modules ?? []).some(item => String(item.id) === String(init.module))) setModule(String(init.module));
-          if (init.plan != null && (payload.plans ?? []).some(item => String(item.id) === String(init.plan))) setPlan(String(init.plan));
-        }, err => {
-          if (!request.signal.aborted) setOptionsError(err);
-        });
-        return () => request.abort();
-      }, [product]);
-
-      const users = options?.users ?? [];
-      const branches = options?.branches ?? [];
-      const modules = options?.modules ?? [];
-      const plans = options?.plans ?? [];
-      const reviewers = options?.reviewers ?? [];
-      const productIdNum = Number(product);
-      const canSubmit = options !== null
-        && Number.isInteger(productIdNum) && productIdNum > 0
-        && title.trim().length > 0
-        && (needNotReview || reviewer.length > 0)
-        && (branches.length === 0 || branch !== '');
-
-      const submit = draft => {
-        setBusy(true);
-        setError(null);
-        api('createStory', {
-          productId: productIdNum,
-          title: title.trim(),
-          branch: branch || undefined,
-          module: module || undefined,
-          plan: plan || undefined,
-          assignedTo: assignedTo || undefined,
-          category,
-          pri,
-          estimate: estimate === '' ? undefined : estimate,
-          source: source || undefined,
-          sourceNote: source && sourceNote ? sourceNote : undefined,
-          reviewer: needNotReview ? [] : reviewer,
-          needNotReview,
-          mailto,
-          keywords: keywords.trim() || undefined,
-          spec: spec.trim() || undefined,
-          verify: verify.trim() || undefined,
-          draft,
-        }).then(payload => {
-          setBusy(false);
-          onCreated(payload.story);
-        }, err => {
-          setBusy(false);
-          setError(err);
-        });
-      };
-
-      const input = { disabled: busy };
-      const field = (label, control, span) => h('label', { className: span ? 'zentao-create-span' : null }, h('span', null, label), control);
-      const select = (value, onChange, children, extra = {}) =>
-        h(panel.Field, { as: 'select', value, ...input, ...extra, onChange: event => onChange(event.target.value) }, children);
-      const none = h('option', { key: 'none', value: '' }, '—');
-      const multi = (value, onChange, accounts, extra = {}) =>
-        h(panel.Field, {
-          as: 'select', className: 'zentao-multi', multiple: true, size: 4, ...input, ...extra, value,
-          onChange: event => onChange(Array.from(event.target.selectedOptions).map(option => option.value)),
-        }, accounts.map(account => h('option', { key: account, value: account }, accountLabel(users, account))));
-
-      return h(Modal, {
-        open: true, title: t('create.title'), closeLabel: t('create.cancel'), onClose,
-        className: 'eden-service-dialog zentao-create-dialog',
-        footer: h(React.Fragment, null,
-          h(Button, { variant: 'outline', onClick: onClose, disabled: busy }, t('create.cancel')),
-          h(Button, { variant: 'outline', disabled: busy || !canSubmit, onClick: () => submit(true) }, t('create.saveDraft')),
-          h(Button, { disabled: busy || !canSubmit, onClick: () => submit(false) }, busy ? t('create.saving') : t('create.save'))),
-      }, h('div', { className: 'zentao-create-grid' },
-        typeof productId === 'number' ? null
-          : field(t('create.product'), select(product, setProduct,
-              [h('option', { key: '', value: '' }, t('create.product.required')),
-                ...(products ?? []).map(item => h('option', { key: item.id, value: String(item.id) }, item.name))])) ,
-        branches.length > 0
-          ? field(t('create.branch'), select(branch, setBranch, [none, ...branches.map(item => h('option', { key: item.id, value: String(item.id) }, item.name))]))
-          : null,
-        field(t('create.module'), select(module, setModule, [none, ...modules.map(item => h('option', { key: item.id, value: String(item.id) }, item.name))])),
-        field(t('create.plan'), select(plan, setPlan, [none, ...plans.map(item => h('option', { key: item.id, value: String(item.id) }, `#${item.id} ${item.title}`))])),
-        field(t('create.reviewer'),
-          multi(needNotReview ? [] : reviewer, setReviewer, reviewers, { size: 3, disabled: busy || needNotReview }), true),
-        h('label', { className: 'zentao-create-check zentao-create-span' },
-          h('input', { type: 'checkbox', checked: needNotReview, disabled: busy, onChange: event => setNeedNotReview(event.target.checked) }),
-          h('span', null, t('create.needNotReview'))),
-        field(t('create.assignedTo'), select(assignedTo, setAssignedTo, [none, ...users.map(user => h('option', { key: user.account, value: user.account }, accountLabel(users, user.account)))])),
-        field(t('create.category'), select(category, setCategory, STORY_CATEGORIES.map(value => h('option', { key: value, value }, t(`create.category.${value}`))))),
-        field(t('create.name'), h(panel.Field, { value: title, maxLength: 255, ...input, onChange: event => setTitle(event.target.value) }), true),
-        field(t('create.pri'), select(pri, setPri, STORY_PRIORITIES.map(value => h('option', { key: value, value }, value)))),
-        field(t('create.estimate'), h(panel.Field, { type: 'number', min: 0, step: '0.5', value: estimate, ...input, onChange: event => setEstimate(event.target.value) })),
-        field(t('create.spec'), h(panel.Field, { as: 'textarea', rows: 5, value: spec, ...input, onChange: event => setSpec(event.target.value) }), true),
-        field(t('create.verify'), h(panel.Field, { as: 'textarea', rows: 4, value: verify, ...input, onChange: event => setVerify(event.target.value) }), true),
-        field(t('create.source'), select(source, setSource, [none, ...STORY_SOURCES.map(value => h('option', { key: value, value }, t(`create.source.${value}`)))])),
-        field(t('create.sourceNote'), h(panel.Field, { value: sourceNote, ...input, disabled: busy || !source, onChange: event => setSourceNote(event.target.value) })),
-        field(t('create.mailto'), multi(mailto, setMailto, users.map(user => user.account)), true),
-        field(t('create.keywords'), h(panel.Field, { value: keywords, ...input, onChange: event => setKeywords(event.target.value) }), true),
-      ),
-      h('p', { className: 'zentao-create-hint' }, t('create.hint')),
-      error !== null || optionsError !== null
-        ? h('p', { className: 'zentao-create-error', role: 'alert' }, String((error ?? optionsError).message ?? error ?? optionsError))
-        : null);
-    }
-
-    /** One write action's inline form inside the detail pane. */
-    function ActionForm({ t, entity, record, op, users, onDone, onError }) {
-      const [assignedTo, setAssignedTo] = React.useState('');
-      const [resolution, setResolution] = React.useState('fixed');
-      const [duplicateBug, setDuplicateBug] = React.useState('');
-      const [closedReason, setClosedReason] = React.useState('done');
-      const [comment, setComment] = React.useState('');
-      const [busy, setBusy] = React.useState(false);
-      const commentRequired = op === 'resolve' || op === 'close' || op === 'activate';
-
-      const execute = () => {
-        setBusy(true);
-        api('write', {
-          kind: entity === 'stories' ? 'story' : 'bug',
-          id: record.id,
-          op,
-          assignedTo: assignedTo || undefined,
-          resolution: op === 'resolve' ? resolution : undefined,
-          duplicateBug: op === 'resolve' && resolution === 'duplicate' ? (Number(duplicateBug) || undefined) : undefined,
-          closedReason: op === 'close' && entity === 'stories' ? closedReason : undefined,
-          comment: comment || undefined,
-        }).then((payload) => {
-          setBusy(false);
-          onDone(payload);
-        }, (err) => {
-          setBusy(false);
-          onError(err);
-        });
-      };
-
-      const inputProps = { disabled: busy };
-      return h('div', { className: 'zentao-action-form' },
-        op === 'assign' || op === 'activate'
-          ? h('label', { className: 'zentao-field' },
-              h('span', { className: 'zentao-field-label' }, t('actions.assignedTo')),
-              h(panel.Field, { as: 'select', value: assignedTo, ...inputProps, onChange: (e) => setAssignedTo(e.target.value) },
-                h('option', { value: '' }, '—'),
-                (users ?? []).map((user) => h('option', { key: user.account, value: user.account }, `${user.realname} (${user.account})`))))
-          : null,
-        op === 'resolve' && entity !== 'stories'
-          ? h('label', { className: 'zentao-field' },
-              h('span', { className: 'zentao-field-label' }, t('actions.resolution')),
-              h(panel.Field, { as: 'select', value: resolution, ...inputProps, onChange: (e) => setResolution(e.target.value) },
-                ['fixed', 'notrepro', 'duplicate', 'bydesign', 'postponed', 'willnotfix', 'wontfix'].map((value) => h('option', { key: value, value }, t(`actions.resolution.${value}`)))))
-          : null,
-        op === 'resolve' && entity !== 'stories' && resolution === 'duplicate'
-          ? h('label', { className: 'zentao-field' },
-              h('span', { className: 'zentao-field-label' }, t('actions.duplicateBug')),
-              h(panel.Field, { type: 'number', min: 1, value: duplicateBug, ...inputProps, onChange: (e) => setDuplicateBug(e.target.value) }))
-          : null,
-        op === 'close' && entity === 'stories'
-          ? h('label', { className: 'zentao-field' },
-              h('span', { className: 'zentao-field-label' }, t('actions.closedReason')),
-              h(panel.Field, { as: 'select', value: closedReason, ...inputProps, onChange: (e) => setClosedReason(e.target.value) },
-                ['done', 'duplicate', 'postponed', 'willnotdo', 'cancel', 'bydesign'].map((value) => h('option', { key: value, value }, t(`actions.closedReason.${value}`)))))
-          : null,
-        h('label', { className: 'zentao-field' },
-          h('span', { className: 'zentao-field-label' }, commentRequired ? t('actions.commentRequired') : t('actions.commentPlaceholder')),
-          h(panel.Field, { as: 'textarea', rows: 3, value: comment, ...inputProps, onChange: (e) => setComment(e.target.value) })),
-        h('div', { className: 'zentao-action-buttons' },
-          h('button', { type: 'button', className: 'zentao-button', disabled: busy, onClick: onDone }, t('actions.cancel')),
-          h('button', { type: 'button', className: 'zentao-button zentao-button-primary', disabled: busy || (commentRequired && !comment.trim()), onClick: execute },
-            busy ? t('actions.executing') : t('actions.execute'))),
-      );
-    }
-
-    /** Write-action bar of the detail pane (op picker + inline form). */
-    function ActionsBar({ t, entity, record, allowWrites, onChanged }) {
-      const [openOp, setOpenOp] = React.useState(null);
-      const [users, setUsers] = React.useState(null);
-      const [feedback, setFeedback] = React.useState(null);
-
-      const open = (op) => {
-        setOpenOp(op);
-        setFeedback(null);
-        if ((op === 'assign' || op === 'activate') && users === null) {
-          api('users').then((payload) => setUsers(payload.users), () => setUsers([]));
-        }
-      };
-      const done = () => {
-        setOpenOp(null);
-        setFeedback({ ok: true, op });
-        onChanged();
-      };
-      const failed = (error) => {
-        setFeedback({ ok: false, message: error.message ?? String(error) });
-      };
-
-      if (!allowWrites) {
-        return h('div', { className: 'zentao-actions zentao-actions-disabled' }, t('actions.writesDisabled'));
-      }
-      const ops = entity === 'stories'
-        ? (['assign', 'close', 'activate', 'comment'])
-        : (['assign', 'resolve', 'close', 'activate', 'comment']);
-      return h('div', { className: 'zentao-actions' },
-        h('div', { className: 'zentao-section-label' }, t('actions.label')),
-        h('div', { className: 'zentao-actions-row' },
-          ops.map((op) => h('button', {
-            key: op, type: 'button',
-            className: `zentao-button zentao-action-op${openOp === op ? ' zentao-action-op-active' : ''}`,
-            onClick: () => (openOp === op ? setOpenOp(null) : open(op)),
-          }, t(`actions.${op}`)))),
-        openOp !== null
-          ? h(ActionForm, { t, entity, record, op: openOp, users, onDone: done, onError: failed })
-          : null,
-        feedback !== null
-          ? h('div', { className: `zentao-action-feedback${feedback.ok ? ' zentao-action-feedback-ok' : ' zentao-action-feedback-err'}`, role: 'status' },
-              feedback.ok ? (feedback.op === 'comment' ? t('actions.successComment') : t('actions.success')) : t('actions.failed', { message: feedback.message }))
-          : null,
-      );
     }
 
     function PreviewImage({ t, src, alt, width, thumbnail = false }) {
@@ -1319,896 +717,105 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** Right pane: one record's detail (bug or story) with write actions. */
-    function RecordDetail({ t, entity, recordId, baseURL, allowWrites, historyNames, detailRefresh, onChanged }) {
-      const [state, setState] = React.useState({ status: 'loading', detail: null, error: null });
-      const pending = React.useRef(null);
-      const historyRef = React.useRef(null);
-      const reload = React.useCallback(() => {
-        pending.current?.abort();
-        const request = new AbortController();
-        pending.current = request;
-        setState(current => ({ ...current, status: current.detail ? 'ready' : 'loading', error: null }));
-        api(entity === 'stories' ? 'story' : 'bug',
-          entity === 'stories' ? { storyId: recordId } : { bugId: recordId }, request.signal).then(payload => {
-          if (!request.signal.aborted) setState({ status: 'ready', detail: payload, error: null });
-        }, error => {
-          if (!request.signal.aborted) {
-            setState(current => ({ ...current, status: current.detail ? 'ready' : 'error', error }));
-          }
-        });
-      }, [entity, recordId]);
-      React.useEffect(() => {
-        reload();
-        return () => pending.current?.abort();
-      }, [reload, detailRefresh]);
 
-      if (state.status === 'error') {
-        return h('div', { className: 'zentao-detail', role: 'status' },
-          h('h2', { className: 'zentao-error-title' }, t('detail.error', { message: state.error?.message ?? 'unknown' })),
-          h('button', { type: 'button', className: 'zentao-button', onClick: reload }, t('list.retry')),
-        );
-      }
-      if (state.status !== 'ready' || !state.detail) {
-        return h('div', { className: 'zentao-detail', role: 'status' }, t('detail.loading'));
-      }
-      const history = h(RecordHistory, { t, history: state.detail.history, baseURL, names: historyNames, headingRef: historyRef });
-      const showHistory = () => {
-        historyRef.current?.focus({ preventScroll: true });
-        historyRef.current?.scrollIntoView({ block: 'start' });
-      };
-      const webUrl = zentaoPageUrl(baseURL, entity === 'stories' ? 'story' : 'bug', recordId);
-      const headerActions = h('div', { className: 'zentao-detail-actions' },
-        h('button', { type: 'button', className: 'eden-service-action-button', onClick: showHistory }, t('history.jump')),
-        webUrl ? h('a', { className: 'eden-service-action-button', href: webUrl, target: '_blank', rel: 'noopener noreferrer' }, t('detail.openInZenTao')) : null,
-        h(SendToChat, { t, entity, recordId }),
-      );
-      const refreshError = state.error ? h('div', { className: 'zentao-action-feedback zentao-action-feedback-err', role: 'status' },
-        t('detail.error', { message: state.error.message })) : null;
-      if (entity === 'stories') {
-        const { story, richFiles } = state.detail;
-        const rows = [
-          [t('field.status'), h('span', { key: 's' }, statusChip(t, story.status))],
-          [t('field.stage'), h('span', { key: 'g' }, stageChip(t, story.stage) ?? '-')],
-          [t('field.type'), story.type ?? '-'],
-          [t('field.pri'), story.pri ?? '-'],
-          [t('field.estimate'), story.estimate ?? '-'],
-          [t('field.assignedTo'), story.assignedTo ?? '-'],
-          [t('field.openedBy'), story.openedBy ?? '-'],
-          [t('field.openedDate'), formatDateTime(story.openedDate) ?? '-'],
-          [t('field.assignedDate'), formatDateTime(story.assignedDate) ?? '-'],
-          [t('field.closedReason'), story.closedReason || '-'],
-        ];
-        return h('div', { className: 'zentao-detail' },
-          h('div', { className: 'zentao-detail-head' },
-            h('h2', { className: 'zentao-detail-title' }, `#${story.id} ${story.title}`),
-            headerActions,
-          ),
-          refreshError,
-          h('div', { className: 'zentao-meta-grid' }, rows.map(([label, value]) => (
-            h('div', { className: 'zentao-meta-row', key: label },
-              h('span', { className: 'zentao-meta-label' }, label),
-              h('span', { className: 'zentao-meta-value' }, value),
-            )
-          ))),
-          story.spec ? h('div', { className: 'zentao-section' },
-            h('div', { className: 'zentao-section-label' }, t('field.spec')),
-            h(RichText, { t, html: story.spec, baseURL }),
-          ) : null,
-          story.verify ? h('div', { className: 'zentao-section' },
-            h('div', { className: 'zentao-section-label' }, t('field.verify')),
-            h(RichText, { t, html: story.verify, baseURL }),
-          ) : null,
-          h(ActionsBar, { t, entity, record: story, allowWrites, onChanged: () => { reload(); onChanged(); } }),
-          history,
-          h(Attachments, { t, richFiles }),
-        );
-      }
-      const { bug, richFiles } = state.detail;
-      const rows = [
-        [t('field.status'), h('span', { key: 's' }, statusChip(t, bug.status))],
-        [t('field.assignedTo'), bug.assignedTo ?? '-'],
-        [t('field.openedBy'), bug.openedBy ?? '-'],
-        [t('field.openedDate'), formatDateTime(bug.openedDate) ?? '-'],
-        [t('field.assignedDate'), formatDateTime(bug.assignedDate) ?? '-'],
-        [t('field.deadline'), bug.deadline || '-'],
-        [t('field.resolution'), bug.resolution || '-'],
-      ];
-      return h('div', { className: 'zentao-detail' },
-        h('div', { className: 'zentao-detail-head' },
-          h('h2', { className: 'zentao-detail-title' }, `#${bug.id} ${bug.title}`),
-          headerActions,
-        ),
-        refreshError,
-        h('div', { className: 'zentao-meta-grid' }, rows.map(([label, value]) => (
-          h('div', { className: 'zentao-meta-row', key: label },
-            h('span', { className: 'zentao-meta-label' }, label),
-            h('span', { className: 'zentao-meta-value' }, value),
-          )
-        ))),
-        bug.steps ? h('div', { className: 'zentao-section' },
-          h('div', { className: 'zentao-section-label' }, t('field.steps')),
-          h(RichText, { t, html: bug.steps, baseURL }),
-        ) : null,
-        h(ActionsBar, { t, entity, record: bug, allowWrites, onChanged: () => { reload(); onChanged(); } }),
-        history,
-        h(Attachments, { t, richFiles }),
-      );
+    const probe = signal => api('checkConnection', {}, signal).then(result => result.state);
+    const tabs = [['assignedToMe', '指派给我'], ['unclosed', '未关闭'], ['all', '全部'], ['openedByMe', '由我创建']];
+    function statusLabel(t, value) {
+      return Object.hasOwn(zh, 'meta.status.' + value) ? t('meta.status.' + value) : value || '—';
     }
 
-    const probeConnection = signal => api('checkConnection', {}, signal).then(payload => payload.state);
+    function Detail({ t, ctx, item, kind, product, baseURL, revision }) {
+      const read = panel.useRead(api, kind, { [kind + 'Id']: item.id }, revision);
+      if (!read.value) return h(panel.ReadState, { read });
+      const record = read.value[kind];
+      const status = statusLabel(t, record.status);
+      const label = kind === 'bug' ? 'Bug' : '研发需求';
+      const prompt = '请用 zentao-workflow 查看禅道' + label + ' #' + record.id + '「' + record.title + '」。\n产品：' + product +
+        '；状态：' + status + '。\n请先审阅详情、历史备注和截图，结合相关代码分析原因。如需撰写交接备注并指派，我会补充接收人。';
+      const sections = kind === 'bug' ? [['描述', record.description], ['复现步骤', record.steps]]
+        : [['需求描述', record.spec], ['验收标准', record.verify]];
+      return h(React.Fragment, null,
+        h('header', { className: 'ep-detail-head' },
+          h('div', null,
+            h('div', { className: 'ep-meta' }, h('code', null, '#' + record.id), h('span', { className: 'ep-pill' }, product), status),
+            h('h2', null, record.title),
+            h('div', { className: 'ep-meta' }, h('span', null, '指派给 ' + (record.assignedTo || '—')),
+              h('span', null, '创建人 ' + (record.openedBy || '—')), h('span', null, '优先级 ' + (record.pri || '—')),
+              record.severity && h('span', null, '严重程度 ' + record.severity))),
+          h(panel.DiscussInChat, { ctx, prompt })),
+        sections.filter(([, html]) => html).map(([heading, html]) => h('section', { key: heading },
+          h('h3', null, heading), h(RichText, { t, html, baseURL }))),
+        read.value.richFiles?.length ? h(Attachments, { t, richFiles: read.value.richFiles }) : null,
+        h(RecordHistory, { t, history: read.value.history, baseURL }));
+    }
 
-    /** The global ZenTao page: connection, entity switch, filters, list, and detail. */
-    function ZenTaoPage({ t }) {
-      const manager = panel.useConnection(probeConnection);
-      const { state } = manager;
-      const { connection, products } = state;
-      const [productId, setProductId] = React.useState('all');
-      const [entity, setEntity] = React.useState('bugs');
-      const [browseType, setBrowseType] = React.useState('unresolved');
-      const [search, setSearch] = React.useState('');
-      const [mineOnly, setMineOnly] = React.useState(false);
-      const [records, setRecords] = React.useState(null);
-      const [total, setTotal] = React.useState(0);
-      const [loading, setLoading] = React.useState(false);
-      const [error, setError] = React.useState(null);
-      const [selectedId, setSelectedId] = React.useState(null);
+    function StoryRequest({ ctx, productId, products }) {
+      const product = products.find(item => String(item.id) === String(productId));
+      const scope = product ? '所属产品：' + product.name + ' #' + product.id + '。' : '请先协助我选择所属产品。';
+      const prompt = '我想提一条禅道研发需求。' + scope + '\n请用 zentao-workflow 和 zentao_draft_story 整理草稿，核对评审人、需求描述和验收标准。'
+        + '待我确认后，再用 zentao_create_story 发起创建审批。\n\n需求背景与目标：';
+      return h(panel.DiscussInChat, { ctx, prompt, label: '提需求', secondary: true });
+    }
+
+    function Panel({ ctx, t }) {
+      const connection = panel.useConnection(probe);
+      const { state } = connection;
+      const [revision, refresh] = React.useReducer(n => n + 1, 0);
+      const [kind, setKind] = React.useState('bug');
+      const [selectedProduct, setProduct] = React.useState('all');
+      const [view, setView] = React.useState('assignedToMe');
+      const [query, setQuery] = React.useState('');
+      const [offset, setOffset] = React.useState(0);
+      const [selection, select] = React.useState(null);
       const [detailOpen, setDetailOpen] = React.useState(false);
-      const [detailRefresh, setDetailRefresh] = React.useState(0);
-      const [historyDirectory, setHistoryDirectory] = React.useState(null);
-      const [createOpen, setCreateOpen] = React.useState(false);
-      const [createDraft, setCreateDraft] = React.useState(null);
-      const [showHelp, setShowHelp] = React.useState(false);
-      const recordsRequest = React.useRef(null);
-
-      const configured = state.status === 'ready';
-      const showingDetail = selectedId !== null && detailOpen;
-      const directoryKey = configured ? JSON.stringify([connection?.baseURL, connection?.account]) : '';
-      const historyNames = directoryKey === historyDirectory?.key ? historyDirectory.names : undefined;
-      const loadHistoryNames = directoryKey !== '' && selectedId !== null && !historyNames;
-      React.useEffect(() => {
-        if (!loadHistoryNames) return;
-        const request = new AbortController();
-        function save(users) {
-          if (request.signal.aborted) return;
-          setHistoryDirectory({
-            key: directoryKey,
-            names: new Map((users ?? []).map(user => [user.account, user.realname])),
-          });
-        }
-        api('users', {}, request.signal).then(payload => save(payload.users), () => save([]));
-        return () => request.abort();
-      }, [directoryKey, loadHistoryNames]);
-
-      // Reveal a record requested by a chat card (or waiting from before mount).
-      // Products load asynchronously: setting productId before the product list
-      // arrives is safe (loadProducts keeps an existing selection), but the row
-      // only appears once loadRecords settles, so the focus hint bridges the gap.
-      const [focusHint, setFocusHint] = React.useState(null);
       const listRef = React.useRef(null);
-      React.useEffect(() => {
-        const reveal = (target) => {
-          if (!target) return;
-          setEntity(target.entity === 'story' ? 'stories' : 'bugs');
-          setMineOnly(false);
-          setSearch('');
-          setBrowseType('all');
-          setProductId(Number(target.product) > 0 ? Number(target.product) : 'all');
-          setSelectedId(Number(target.id));
-          setDetailOpen(true);
-          setFocusHint(target.id);
-        };
-        const pending = focusChannel.peek();
-        if (pending !== null) { reveal(pending); focusChannel.clear(); }
-        return focusChannel.subscribe((target) => { reveal(target); focusChannel.clear(); });
-      }, []);
-
-      // Reveal a story draft pushed from a chat tool card: switch to stories,
-      // target the draft's product, and open the create dialog prefilled.
-      React.useEffect(() => {
-        const openDraft = (draft) => {
-          if (!draft) return;
-          setEntity('stories');
-          setProductId(Number(draft.productId) > 0 ? Number(draft.productId) : 'all');
-          setSelectedId(null);
-          setDetailOpen(false);
-          setCreateDraft(draft);
-          setCreateOpen(true);
-        };
-        const pending = draftChannel.peek();
-        if (pending !== null) { openDraft(pending); draftChannel.clear(); }
-        return draftChannel.subscribe(draft => { openDraft(draft); draftChannel.clear(); });
-      }, []);
-
-      // Scroll the highlighted row into view once the record list contains it;
-      // drop the hint when the record is absent from the loaded window (for
-      // example outside the newest-200 slice), so the notice never outlives
-      // its usefulness.
-      React.useEffect(() => {
-        if (focusHint === null || records === null || loading) return;
-        const row = listRef?.current?.querySelector(`[data-record-id="${focusHint}"]`);
-        if (row) row.scrollIntoView({ block: 'nearest' });
-        if (!records.some((record) => String(record.id) === String(focusHint))) setFocusHint(null);
-      }, [focusHint, records, loading]);
-
-      const loadRecords = React.useCallback(() => {
-        if (!configured || !connection?.configured) return;
-        recordsRequest.current?.abort();
-        const request = new AbortController();
-        recordsRequest.current = request;
-        setLoading(true);
-        setError(null);
-        const action = entity === 'stories' ? 'productStories' : 'productBugs';
-        const browse = entity === 'stories'
-          ? (browseType === 'all' ? 'all' : 'unclosed')
-          : (browseType === 'all' ? 'all' : 'unresolved');
-        api(action, { productId, browseType: browse }, request.signal).then((payload) => {
-          if (request.signal.aborted) return;
-          setRecords(entity === 'stories' ? payload.stories : payload.bugs);
-          setTotal(payload.total);
-          setLoading(false);
-        }, (err) => {
-          if (request.signal.aborted) return;
-          setError(err);
-          setLoading(false);
-        });
-      }, [configured, connection, productId, entity, browseType]);
-      React.useEffect(() => {
-        loadRecords();
-        return () => recordsRequest.current?.abort();
-      }, [loadRecords]);
-
-      const onConnectionSaved = payload => {
-        manager.accept(payload.connection, payload.products);
-        setError(null);
-        if (!focusHint) {
-          setProductId('all');
-          setSelectedId(null);
-          setDetailOpen(false);
-        }
-        setRecords(null);
-      };
-
-      const switchEntity = (next) => {
-        if (next === entity) return;
-        setEntity(next);
-        setSelectedId(null);
-        setRecords(null);
-      };
-
-      // A new story is selected right away; the detail pane loads it by id while
-      // the list reloads around it.
-      const onStoryCreated = story => {
-        setCreateOpen(false);
-        setCreateDraft(null);
-        setSelectedId(Number(story.id));
-        setDetailOpen(true);
-        loadRecords();
-      };
-
-      const rows = React.useMemo(() => {
-        if (!records) return [];
-        const account = connection?.account ?? '';
-        let list = records;
-        if (mineOnly && account) {
-          list = list.filter((record) => record.assignedTo === account || record.openedBy === account);
-        }
-        const query = search.trim().toLowerCase();
-        if (!query) return list.slice(0, PAGE_BUG_LIMIT);
-        return list.filter((record) => String(record.id).includes(query) || record.title.toLowerCase().includes(query)).slice(0, PAGE_BUG_LIMIT);
-      }, [records, search, mineOnly, connection]);
-
-      // The host caps list actions at PAGE_BUG_LIMIT rows before the client
-      // ever sees them, so "loaded fewer than total" can mean truncation or an
-      // incomplete cross-product aggregate. Both cases must be visible.
-      const listNotice = React.useMemo(() => {
-        if (records === null) return null;
-        return listNoticeText(total, rows.length, loading, records !== null, t);
-      }, [records, rows, total, loading, t]);
-
-      /** Count of records involving the logged-in account, shown on the toggle. */
-      const mineCount = React.useMemo(() => {
-        if (!records) return 0;
-        const account = connection?.account ?? '';
-        if (!account) return 0;
-        return records.filter((record) => record.assignedTo === account || record.openedBy === account).length;
-      }, [records, connection]);
-
-      /** Per-product count of records involving the logged-in account. */
-      const mineCountByProduct = React.useMemo(() => {
-        const map = new Map();
-        if (!records) return map;
-        const account = connection?.account ?? '';
-        if (!account) return map;
-        for (const record of records) {
-          if (record.assignedTo === account || record.openedBy === account) {
-            map.set(Number(record.product), (map.get(Number(record.product)) ?? 0) + 1);
-          }
-        }
-        return map;
-      }, [records, connection]);
-
-      return h('section', { className: 'zentao-page eden-service-panel', 'aria-label': t('title') },
-        h(PanelStyles),
-        h(panel.PanelHeader, {
-          t, title: t('title'), subtitle: t('subtitle'), state, onConnect: manager.show,
-          onRefresh: () => { loadRecords(); setDetailRefresh(value => value + 1); },
-          refreshLabel: loading ? t('refreshing') : t('refresh'), refreshing: loading,
-          extra: h(Button, { variant: 'ghost', size: 'sm', onClick: () => setShowHelp(true) }, t('help.open')),
-        }),
-        showHelp ? h(HelpDialog, { t, onClose: () => setShowHelp(false) }) : null,
-        manager.open
-          ? h(ConnectionDialog, {
-              t, status: connection, onClose: manager.close, onSaved: onConnectionSaved,
-              needsAuth: state.status === 'needs-auth', message: state.status === 'needs-auth' ? state.message : undefined,
-            })
-          : null,
-        createOpen
-          ? h(CreateStoryDialog, {
-              t, products, productId: typeof productId === 'number' ? productId : null, initial: createDraft,
-              onClose: () => { setCreateOpen(false); setCreateDraft(null); }, onCreated: onStoryCreated,
-            })
-          : null,
-        h(panel.ConnectionState, {
-          t, state, onConnect: manager.show, retry: manager.check, connectHint: t('error.notConfigured'),
-        }),
-        !configured
-          ? null
-          : h('div', { className: 'zentao-filters' },
-              h('div', { className: 'zentao-field' },
-                h('span', { className: 'zentao-field-label' }, t('entity.label')),
-                h('div', { className: 'zentao-seg', role: 'group', 'aria-label': t('entity.label') },
-                  ENTITIES.map((value) => h('button', {
-                    key: value, type: 'button', className: `zentao-seg-item${entity === value ? ' zentao-seg-active' : ''}`,
-                    'aria-pressed': entity === value,
-                    onClick: () => switchEntity(value),
-                  }, t(`entity.${value}`))))),
-              h('label', { className: 'zentao-field' },
-                h('span', { className: 'zentao-field-label' }, t('product.label')),
-                 products === undefined
-                  ? h('span', { className: 'zentao-field-value' }, t('list.loading'))
-                  : h(panel.Field, {
-                      as: 'select', className: 'zentao-select', value: String(productId ?? 'all'), 'aria-label': t('product.label'),
-                      onChange: (event) => {
-                        const value = event.target.value;
-                        setProductId(value === 'all' ? 'all' : Number(value));
-                        setSelectedId(null);
-                      },
-                    },
-                    h('option', { key: 'all', value: 'all' }, mineOnly
-                      ? `${t('product.all')}（${rows.length}）`
-                      : t('product.all')),
-                    products.map((product) => {
-                      const mine = mineCountByProduct.get(Number(product.id)) ?? 0;
-                      const label = mineOnly && mine > 0
-                        ? `${product.name} (#${product.id}) · ${mine}`
-                        : `${product.name} (#${product.id})`;
-                      return h('option', { key: product.id, value: product.id }, label);
-                    }))),
-              h('div', { className: 'zentao-field' },
-                h('span', { className: 'zentao-field-label' }, t('statusFilter.label')),
-                h('div', { className: 'zentao-seg', role: 'group', 'aria-label': t('statusFilter.label') },
-                  ['unresolved', 'all'].map((value) => h('button', {
-                    key: value, type: 'button', className: `zentao-seg-item${browseType === value ? ' zentao-seg-active' : ''}`,
-                    'aria-pressed': browseType === value,
-                    onClick: () => { setBrowseType(value); setSelectedId(null); },
-                  }, t(`statusFilter.${value}`))))),
-              h('button', {
-                type: 'button',
-                className: `zentao-mine-toggle${mineOnly ? ' zentao-mine-active' : ''}`,
-                'aria-pressed': mineOnly,
-                title: mineOnly ? t('filter.mine.on', { count: mineCount }) : t('filter.mine.off', { count: mineCount }),
-                onClick: () => { setMineOnly(!mineOnly); setSelectedId(null); },
-              }, mineOnly
-                ? `◉ ${t('filter.mine.on', { count: mineCount })}`
-                : `○ ${t('filter.mine.off', { count: mineCount })}`),
-               h(panel.Field, {
-                 type: 'search', className: 'zentao-search', placeholder: t('search.placeholder'),
-                'aria-label': t('search.label'), value: search, onChange: (event) => setSearch(event.target.value),
-              }),
-            ),
-        configured && error !== null
-          ? h('div', { className: 'zentao-error', role: 'alert' },
-              h('strong', null, t('error.title')),
-              h('span', null, error.message ?? ''),
-              h(Button, { variant: 'outline', size: 'sm', onClick: loadRecords }, t('list.retry')))
-          : configured
-             ? h('div', { className: 'zentao-body eden-service-split', 'data-detail-open': showingDetail },
-                 h('div', { className: 'zentao-list eden-service-list', ref: listRef },
-                  h('div', { className: 'zentao-list-head' },
-                    h('span', { role: 'status' },
-                      records === null || loading
-                        ? t('list.loading')
-                        : t('list.count', { total, shown: rows.length })),
-                    entity === 'stories'
-                      ? h(Button, {
-                          variant: 'outline', size: 'sm', disabled: loading || !connection?.allowWrites,
-                          title: connection?.allowWrites ? undefined : t('create.writesDisabled'),
-                          onClick: () => setCreateOpen(true),
-                        }, t('create.button'))
-                      : null),
-                  focusHint !== null && records !== null && !loading
-                    ? h('div', { className: 'zentao-list-focus', role: 'status' },
-                        t('list.focusHint', { id: focusHint }))
-                    : null,
-                  listNotice !== null
-                    ? h('div', { className: 'zentao-list-notice' }, listNotice)
-                    : null,
-                  h('div', { className: 'zentao-list-rows', role: 'list' },
-                    !loading && records !== null && rows.length === 0
-                       ? h(panel.EmptyState, { title: t('list.empty') })
-                      : rows.map((record) => h('div', { role: 'listitem', key: record.id, 'data-record-id': record.id },
-                           h(RecordRow, {
-                             t, entity, record, selected: String(selectedId) === String(record.id),
-                             onSelect: id => { setSelectedId(id); setDetailOpen(true); },
-                           })))),
-                ),
-                 h('div', { className: 'zentao-detail-pane eden-service-detail' },
-                   h(panel.BackToList, { t, open: showingDetail, onBack: () => setDetailOpen(false), listRef }),
-                  selectedId === null
-                     ? h(panel.EmptyState, { title: t('detail.empty.title') }, t('detail.empty.body'))
-                    : h(RecordDetail, {
-                        key: `${directoryKey}:${entity}:${selectedId}`, t, entity, recordId: selectedId,
-                        baseURL: connection?.baseURL, allowWrites: connection?.allowWrites === true,
-                        historyNames, detailRefresh, onChanged: loadRecords,
-                      })),
-              )
-            : null,
-      );
+      const change = setter => value => { setter(value); setOffset(0); select(null); setDetailOpen(false); };
+      const products = state.products ?? [];
+      const productId = products.some(p => String(p.id) === selectedProduct) ? selectedProduct : 'all';
+      const productName = row => row.productName || products.find(p => String(p.id) === String(row.product))?.name || String(row.product ?? '—');
+      const entity = kind === 'bug' ? 'bugs' : 'stories';
+      const read = panel.useRead(api, kind === 'bug' ? 'productBugs' : 'productStories',
+        state.status === 'ready' ? { productId, view, query, offset } : null, revision);
+      const data = read.value;
+      const rows = data?.[entity] ?? [];
+      const current = rows.find(row => row.id === selection) ?? rows[0];
+      return h('section', { className: 'eden-service-panel' },
+        h(panel.PanelHeader, { t, title: t('panel'), state, onConnect: connection.show, onRefresh: () => { refresh(); connection.check(); },
+          action: state.status === 'ready' && h(StoryRequest, { ctx, productId, products }),
+          controls: h(React.Fragment, null, h('select', { value: productId, 'aria-label': '产品', onChange: e => change(setProduct)(e.target.value) },
+            h('option', { value: 'all' }, '全部产品'), products.map(p => h('option', { key: p.id, value: p.id }, p.name))),
+            h(panel.Segment, { options: [['bug', 'Bug'], ['story', '研发需求']], value: kind, onChange: change(setKind) })) }),
+        h(panel.ConnectionState, { t, state, onConnect: connection.show, retry: connection.check }),
+        state.status === 'ready' && h(React.Fragment, null,
+          h(panel.BrowseBar, { tabs, counts: data?.counts, view, setView: change(setView), query, setQuery: change(setQuery), placeholder: '搜索标题、编号或关键词...' }),
+          h(panel.ReadState, { read }),
+          data && (data.failedProductIds.length || data.incompleteProductIds.length) > 0
+            ? h('p', { role: 'status', className: 'ep-notice' }, '部分产品未读全，计数仅含已读取的工单。') : null,
+          h('div', { className: 'ep-split', 'data-detail-open': detailOpen },
+            h('div', { className: 'ep-list', ref: listRef }, rows.map(row =>
+              h('button', { type: 'button', className: 'ep-row', key: row.id, 'aria-pressed': current?.id === row.id, onClick: () => { select(row.id); setDetailOpen(true); } },
+                h('span', { className: 'ep-meta' }, h('code', null, '#' + row.id), productId === 'all' && h('span', { className: 'ep-pill' }, productName(row)), row.updated),
+                h('strong', null, row.title), h('span', { className: 'ep-meta' }, h('i', { className: 'ep-dot' }), h('span', null, statusLabel(t, row.status)),
+                  h('span', null, 'P' + (row.pri || '—')), row.severity && h('span', null, 'S' + row.severity), h('span', null, row.assignedTo || '未指派')))),
+              data && !rows.length && h(panel.EmptyState, { title: '没有匹配的工单' }),
+              offset > 0 && h('button', { className: 'ep-button', onClick: () => setOffset(offset - 200) }, '上一页'),
+              offset + rows.length < data?.total && h('button', { className: 'ep-button', onClick: () => setOffset(offset + 200) }, '下一页')),
+            h('article', { className: 'ep-detail' }, h(panel.BackToList, { t, open: detailOpen, onBack: () => setDetailOpen(false), listRef }),
+              current && h(Detail, { key: kind + current.id, ctx, t, kind, item: current, product: productName(current), baseURL: state.connection.baseURL, revision })))),
+        connection.open && h(ConnectionDialog, { t, status: state.connection, needsAuth: state.status === 'needs-auth', message: state.message,
+          onClose: connection.close, onSaved: saved => { change(setProduct)('all'); refresh(); connection.accept(saved.connection, saved.products); } }));
     }
-
-    /**
-     * Parse one settled tool result's JSON text. The host renders tool results
-     * as a single text block holding `JSON.stringify(value, null, 2)`.
-     */
-    function parseToolJson(block) {
-      try {
-        const content = Array.isArray(block?.content) ? block.content : [];
-        const text = content
-          .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
-          .map((part) => part.text)
-          .join('');
-        if (!text) return null;
-        const parsed = JSON.parse(text);
-        return parsed && typeof parsed === 'object' ? parsed : null;
-      } catch {
-        return null;
-      }
-    }
-
-    // Command presentation model: pure parsing, no UI or network access.
-    function readCommandCard(node) {
-      if (!node?.outcome) return { state: 'pending' };
-      const text = String(node.outcome.text ?? '');
-      if (node.outcome.kind === 'error') return { state: 'error', text };
-      try {
-        const data = JSON.parse(text);
-        const validRecord = (record) => record && Number.isSafeInteger(Number(record.id))
-          && Number(record.id) > 0 && typeof record.title === 'string';
-        if (data?.format === 'zentao.command' && data.version === 1) {
-          if (data.view === 'help') return { state: 'ready', data };
-          if (data.view === 'record' && ['bug', 'story'].includes(data.entity) && validRecord(data.record)) {
-            return { state: 'ready', data };
-          }
-          const validTotal = (total, rows) => total === null || (Number.isSafeInteger(total) && total >= rows.length);
-          if (data.view === 'mine' && typeof data.account === 'string'
-            && Array.isArray(data.bugs) && data.bugs.every(validRecord)
-            && Array.isArray(data.stories) && data.stories.every(validRecord)
-            && validTotal(data.bugTotal, data.bugs) && validTotal(data.storyTotal, data.stories)) {
-            return { state: 'ready', data };
-          }
-        }
-      } catch { /* Older commands stored plain text. */ }
-
-      // v1.2 commands kept readable text only; preserve its saved counts and
-      // rows, without guessing metadata or re-querying today's tickets.
-      const lines = text.split(/\r?\n/);
-      const heading = /^(\S+) 的未完成事项：Bug (\d+) 个，需求 (\d+) 个/.exec(lines[0]);
-      const empty = /^(\S+)：当前没有未完成的 Bug 或需求。$/.exec(text);
-      const parseLine = (line) => {
-        const match = /^#(\d+) \[(Bug|Story)\] ([\s\S]+) — ([a-z]+)(?:\/([a-z]+))?(?: @(\S+))?$/.exec(line);
-        if (!match) return null;
-        return {
-          entity: match[2] === 'Story' ? 'story' : 'bug',
-          record: { id: Number(match[1]), title: match[3], status: match[4], stage: match[5] ?? null, assignedTo: match[6] ?? null },
-        };
-      };
-      if (heading || empty) {
-        const data = { view: 'mine', legacy: true, account: (heading ?? empty)[1],
-          bugTotal: heading ? Number(heading[2]) : 0, storyTotal: heading ? Number(heading[3]) : 0, bugs: [], stories: [] };
-        let row = '';
-        let invalid = false;
-        const append = () => {
-          if (!row) return;
-          const parsed = parseLine(row);
-          if (parsed) data[parsed.entity === 'bug' ? 'bugs' : 'stories'].push(parsed.record);
-          else invalid = true;
-          row = '';
-        };
-        for (const line of lines.slice(1)) {
-          if (/^#\d+ \[(Bug|Story)\]/.test(line)) { append(); row = line; }
-          else if (line.startsWith('…')) append();
-          else if (row) row += ` ${line.trim()}`;
-        }
-        append();
-        if (!invalid && data.bugTotal >= data.bugs.length && data.storyTotal >= data.stories.length) return { state: 'ready', data };
-      }
-      const single = parseLine(lines[0]);
-      if (single && node.name === 'zentao') {
-        const metadata = lines[1] ?? '';
-        const product = /产品 #(\d+)/.exec(metadata);
-        const priority = /优先级 (\d+)/.exec(metadata);
-        const severity = /严重程度 (\d+)/.exec(metadata);
-        const files = /附件与内嵌图片 (\d+) 个/.exec(text);
-        return { state: 'ready', data: { view: 'record', legacy: true, ...single,
-          record: { ...single.record, product: product ? Number(product[1]) : null,
-            pri: priority?.[1] ?? null, severity: severity?.[1] ?? null },
-          fileCount: files ? Number(files[1]) : 0,
-          summary: lines.find((line) => line.startsWith('摘要：'))?.slice(3) ?? '',
-        } };
-      }
-      return { state: 'fallback', text };
-    }
-    // End command presentation model.
-
-    /**
-     * The host caps list actions at PAGE_BUG_LIMIT rows before the client ever
-     * sees them, so "loaded fewer than total" can mean host truncation or an
-     * incomplete cross-product aggregate. Both must be visible, never silent.
-     * @returns the localized notice text, or null when nothing is missing.
-     */
-    function listNoticeText(total, shown, loading, recordsPresent, translate) {
-      if (!recordsPresent || loading) return null;
-      return shown < total ? translate('list.truncated', { shown }) : null;
-    }
-
-    /** One clickable record row inside a chat card. */
-    function CardRecord({ t, entity, record, openRecord }) {
-      const [openError, setOpenError] = React.useState(null);
-      const chips = entity === 'story'
-        ? [statusChip(t, record.status), stageChip(t, record.stage), levelChip(t, t('field.pri'), record.pri)]
-        : [statusChip(t, record.status), levelChip(t, t('field.severity'), record.severity), levelChip(t, t('field.pri'), record.pri)];
-      return h('div', { className: 'zentao-card-row' },
-        h('div', { className: 'zentao-card-row-main' },
-          h('span', { className: 'zentao-card-row-title' }, `#${record.id} ${record.title}`),
-          h('span', { className: 'zentao-card-row-meta' },
-            ...chips,
-            record.assignedTo ? h('span', { className: 'zentao-card-dim' }, `${t('card.assignee')} ${record.assignedTo}`) : null,
-            record.product != null ? h('span', { className: 'zentao-card-dim' }, `${t('card.product')} #${record.product}`) : null,
-          ),
-        ),
-        h('button', {
-          type: 'button',
-          className: 'zentao-card-btn',
-          'aria-label': `${t('card.openInPanel')} #${record.id}`,
-          onClick: () => {
-            try {
-              openRecord({ entity, id: Number(record.id), product: record.product ?? null });
-              setOpenError(null);
-            } catch {
-              setOpenError(t('card.openFailed'));
-            }
-          },
-        }, t('card.openInPanel')),
-        openError ? h('span', { className: 'zentao-card-error', role: 'alert' }, openError) : null,
-      );
-    }
-
-    /** Saved records in one category; expanding never re-fetches or invents rows. */
-    function CommandGroup({ t, entity, records, total, openRecord }) {
-      const shown = records.slice(0, 5);
-      const rest = records.slice(5);
-      const row = (record) => h(CardRecord, { key: `${entity}:${record.id}`, t, entity, record, openRecord });
-      return h('section', { className: 'zentao-command-group' },
-        h('h3', { className: 'zentao-command-group-title' },
-          t(entity === 'bug' ? 'card.bug' : 'card.story'),
-          h('span', { className: 'zentao-command-count' }, total === null ? '—' : total)),
-        total === null ? h('p', { className: 'zentao-card-error' }, t('command.unavailable')) : null,
-        total === 0 ? h('p', { className: 'zentao-card-dim' }, t('command.emptyGroup')) : null,
-        shown.map(row),
-        rest.length > 0 ? h('details', { className: 'zentao-command-more' },
-          h('summary', null, t('command.expand', { count: rest.length })), rest.map(row)) : null,
-        total > records.length ? h('p', { className: 'zentao-card-dim' },
-          t('command.savedCount', { shown: records.length, total })) : null,
-      );
-    }
-
-    /** The command slot receives a CommandNode directly, unlike toolview props. */
-    function ZentaoCommandCard({ t, node, openRecord }) {
-      const model = readCommandCard(node);
-      const data = model.data;
-      return h('div', { className: 'zentao-card zentao-command', 'data-zentao-command': node?.name },
-        h(PanelStyles),
-        h('header', { className: 'zentao-card-head' },
-          h('span', { className: 'zentao-card-brand' }, t('panel.label')),
-          h('strong', { className: 'zentao-command-title' }, t(node?.name === 'zentao-mine' ? 'command.mine' : node?.name === 'zentao-help' ? 'help.title' : 'command.record')),
-          h('span', { className: 'zentao-card-dim' }, `/${node?.name ?? 'zentao'}`)),
-        model.state === 'pending' ? h('p', { role: 'status', className: 'zentao-card-dim' }, t('list.loading')) : null,
-        model.state === 'error' ? h('p', { role: 'alert', className: 'zentao-card-error' }, model.text || t('command.failed')) : null,
-        model.state === 'fallback' ? h('div', null,
-          h('p', { className: 'zentao-card-dim' }, t('command.fallback')),
-          h('pre', { className: 'zentao-command-fallback' }, model.text)) : null,
-        model.state === 'ready' && data.view === 'help' ? h(HelpContent, { t }) : null,
-        model.state === 'ready' && data.view === 'mine' ? h('div', { className: 'zentao-command-body' },
-          h('p', { className: 'zentao-card-dim' }, `${data.account} · ${t('command.scope')}`),
-          (Array.isArray(data.warnings) ? data.warnings : []).map((message, index) =>
-            h('p', { role: 'status', className: 'zentao-card-error', key: index }, message)),
-          h(CommandGroup, { t, entity: 'bug', records: data.bugs, total: data.bugTotal, openRecord }),
-          h(CommandGroup, { t, entity: 'story', records: data.stories, total: data.storyTotal, openRecord })) : null,
-        model.state === 'ready' && data.view === 'record' ? h('div', { className: 'zentao-card-body' },
-          h(CardRecord, { t, entity: data.entity, record: data.record, openRecord }),
-          data.summary ? h('p', { className: 'zentao-command-summary' }, data.summary) : null,
-          Number.isSafeInteger(data.fileCount) && data.fileCount > 0 ? h('span', { className: 'zentao-card-dim' }, t('card.files', { count: data.fileCount })) : null) : null,
-        data?.legacy ? h('p', { className: 'zentao-card-dim' }, t(data.view === 'mine' ? 'command.legacy' : 'command.legacyDetail')) : null,
-      );
-    }
-
-    /** Chat-side card for the ZenTao read tools; replaces the raw JSON row. */
-    function ZentaoToolCard(props) {
-      const { t, toolName, phase, block, openRecord, openDraft } = props;
-      const data = phase === 'result' ? parseToolJson(block) : null;
-      const kindKey = { zentao_bug: 'card.bug', zentao_bugs: 'card.bug', zentao_story: 'card.story', zentao_stories: 'card.story', zentao_draft_story: 'card.draft', zentao_create_story: 'card.story' }[toolName];
-      const totals = data && Array.isArray(data.bugs) ? data.total ?? data.bugs.length
-        : data && Array.isArray(data.stories) ? data.total ?? data.stories.length : null;
-      const header = h('div', { className: 'zentao-card-head' },
-        h(PanelStyles),
-        h('span', { className: 'zentao-card-brand' }, t('panel.label')),
-        kindKey ? h('span', { className: 'zentao-card-kind' }, t(kindKey)) : null,
-        totals !== null ? h('span', { className: 'zentao-card-dim' }, t('card.total', { total: totals })) : null,
-      );
-
-      if (phase !== 'result') return h('div', { className: 'zentao-card' }, header);
-      if (data === null || data.ok === false) {
-        return h('div', { className: 'zentao-card' }, header,
-          h('div', { className: 'zentao-card-error' }, data?.message ?? t('card.empty')));
-      }
-
-      if (data.bug || data.story) {
-        const entity = data.story ? 'story' : 'bug';
-        const record = data.story ?? data.bug;
-        const files = Array.isArray(data.richFiles) ? data.richFiles.length : 0;
-        return h('div', { className: 'zentao-card' }, header,
-          h('div', { className: 'zentao-card-body' },
-            h(CardRecord, { t, entity, record, openRecord }),
-            files > 0 ? h('div', { className: 'zentao-card-dim' }, t('card.files', { count: files })) : null,
-          ));
-      }
-
-      if (data.draft) {
-        const draft = data.draft;
-        const notes = Array.isArray(data.notes) ? data.notes : [];
-        const summary = String(draft.spec ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
-        return h('div', { className: 'zentao-card' }, header,
-          h('div', { className: 'zentao-card-body' },
-            h('div', { className: 'zentao-card-row' },
-              h('div', { className: 'zentao-card-row-main' },
-                h('span', { className: 'zentao-card-row-title' }, draft.title),
-                h('span', { className: 'zentao-card-row-meta' },
-                  draft.productName ? h('span', { className: 'zentao-card-dim' }, `${t('card.product')} ${draft.productName}`) : null,
-                  h('span', { className: 'zentao-card-dim' }, `${t('create.pri')} ${draft.pri ?? '3'}`),
-                  draft.category ? h('span', { className: 'zentao-card-dim' }, t(`create.category.${draft.category}`)) : null),
-                summary ? h('span', { className: 'zentao-card-dim' }, summary) : null),
-              h('button', {
-                type: 'button', className: 'zentao-card-btn',
-                'aria-label': `${t('create.prefill')} ${draft.title}`,
-                onClick: () => openDraft(draft),
-              }, t('create.prefill'))),
-            notes.map((message, index) => h('p', { key: index, className: 'zentao-card-dim' }, message)),
-          ));
-      }
-
-      const listEntity = Array.isArray(data.stories) ? 'story' : Array.isArray(data.bugs) ? 'bug' : null;
-      if (listEntity !== null) {
-        const list = (listEntity === 'story' ? data.stories : data.bugs).slice(0, 5);
-        return h('div', { className: 'zentao-card' }, header,
-          h('div', { className: 'zentao-card-body' },
-            list.map((record) => h(CardRecord, { t, entity: listEntity, record, openRecord, key: record.id })),
-            totals !== null && totals > list.length ? h('div', { className: 'zentao-card-dim' }, '…') : null,
-          ));
-      }
-
-      return h('div', { className: 'zentao-card' }, header, h('div', { className: 'zentao-card-dim' }, t('card.empty')));
-    }
-
-    /** Copy this record's /zentao command so the user can paste it into the composer. */
-    function SendToChat({ t, entity, recordId }) {
-      const command = `/zentao ${entity === 'stories' ? 'story' : 'bug'} ${recordId}`;
-      return h(panel.SendToChat, { key: command, t, command });
-    }
-
-    const CSS = `
-.zentao-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 20px 24px 16px; gap: 14px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); overflow: auto; }
-.zentao-page .eden-service-head { margin-bottom: 0; padding-top: var(--dsh-frame-top-clearance, 0px); }
-.zentao-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
-.zentao-field { display: flex; flex-direction: column; gap: 4px; }
-.zentao-field-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.zentao-field-value { font-size: 13px; color: var(--dsw-alias-label-secondary); }
-.zentao-filters .zentao-select { width: 220px; max-width: 100%; }
-.zentao-filters .zentao-search { width: 200px; max-width: 100%; }
-.zentao-mine-toggle { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); padding: 7px 14px; font-size: 13px; cursor: pointer; white-space: nowrap; }
-.zentao-mine-toggle:hover { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-.zentao-mine-active { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
-.zentao-mine-active:hover { color: var(--dsw-alias-bg-base); }
-.zentao-seg { display: inline-flex; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; overflow: hidden; }
-.zentao-seg-item { border: none; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); padding: 7px 14px; font-size: 13px; cursor: pointer; }
-.zentao-seg-item + .zentao-seg-item { border-left: 1px solid var(--dsw-alias-border-l1); }
-.zentao-seg-active { background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
-.zentao-button { border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); padding: 7px 14px; font-size: 13px; cursor: pointer; }
-.zentao-button:hover:not(:disabled) { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-.zentao-button:disabled { opacity: 0.55; cursor: default; }
-.zentao-body { display: grid; grid-template-columns: minmax(200px, min(32%, 340px)) minmax(0, 1fr); gap: 12px; flex: 1; min-height: 0; }
-.zentao-list { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; }
-.zentao-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 12px; font-size: 12px; color: var(--dsw-alias-label-secondary); border-bottom: 1px solid var(--dsw-alias-border-l1); }
-.zentao-list-rows { overflow: auto; flex: 1; min-height: 0; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
-.zentao-list-notice, .zentao-list-focus { margin: 6px 8px 0; padding: 6px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.zentao-list-focus { color: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); }
-.zentao-row { display: flex; gap: 8px; align-items: flex-start; text-align: left; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; padding: 8px 10px; cursor: pointer; font-size: 13px; }
-.zentao-row:hover { background: var(--dsw-alias-bg-layer-2); }
-.zentao-row-selected { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-2); }
-.zentao-row-id { font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); font-size: 12px; padding-top: 2px; }
-.zentao-row-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.zentao-row-title { overflow-wrap: anywhere; line-height: 1.35; }
-.zentao-row-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.zentao-row-assignee { color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.zentao-chip { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11px; line-height: 1.5; border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
-.zentao-chip-warn { color: var(--dsw-alias-state-warn-primary); border-color: var(--dsw-alias-state-warn-primary); }
-.zentao-chip-error { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
-.zentao-chip-success { color: var(--dsw-alias-state-success-primary); border-color: var(--dsw-alias-state-success-primary); }
-.zentao-detail-pane { flex: 1; min-width: 0; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
-.zentao-detail { padding: 18px 20px 24px; display: flex; flex-direction: column; gap: 14px; }
-.zentao-detail-title { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
-.zentao-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.zentao-detail-head .zentao-detail-title { flex: 1; min-width: min(200px, 100%); }
-.zentao-detail-actions { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; min-width: 0; }
-.zentao-detail-actions a.eden-service-action-button { display: inline-block; text-decoration: none; }
-.zentao-create-dialog.eden-service-dialog { width: min(680px, calc(100vw - 36px)); }
-.zentao-create-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 14px; }
-.zentao-create-grid label { display: grid; gap: 5px; min-width: 0; }
-.zentao-create-grid label > span:first-child { color: var(--dsw-alias-label-secondary); }
-.zentao-create-grid .zentao-create-check { display: flex; align-items: center; gap: 8px; }
-.zentao-create-span { grid-column: 1 / -1; }
-.zentao-create-grid .zentao-multi { padding: 4px; }
-.zentao-create-hint { margin: 10px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.zentao-create-error { margin: 8px 0 0; font-size: 12px; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
-.zentao-help-dialog.eden-service-dialog { width: min(560px, calc(100vw - 36px)); }
-.zentao-help { display: flex; flex-direction: column; gap: 14px; }
-.zentao-help-section { display: flex; flex-direction: column; gap: 6px; }
-.zentao-help-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
-.zentao-help-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.zentao-meta-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 20px; }
-.zentao-meta-row { display: flex; gap: 8px; font-size: 13px; }
-.zentao-meta-label { color: var(--dsw-alias-label-secondary); flex: none; }
-.zentao-meta-value { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
-.zentao-section { display: flex; flex-direction: column; gap: 6px; }
-.zentao-section-label { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.zentao-history { gap: 10px; }
-.zentao-history-title { align-self: flex-start; margin: 0; scroll-margin-top: 12px; font-size: 14px; font-weight: 600; }
-.zentao-history-empty { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.zentao-history-list { list-style: none; margin: 0 0 0 4px; padding: 0; }
-.zentao-history-item { position: relative; display: grid; gap: 6px; min-width: 0; padding: 0 0 14px 15px; border-left: 1px solid var(--dsw-alias-border-l1); }
-.zentao-history-item:last-child { padding-bottom: 0; border-left-color: transparent; }
-.zentao-history-item::before { content: ''; position: absolute; inset: 6px auto auto -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-border-l2); }
-.zentao-history-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; font-size: 13px; overflow-wrap: anywhere; }
-.zentao-history-entry time { margin-left: auto; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.zentao-history-comment { min-width: 0; }
-.zentao-history-comment .zentao-steps { white-space: pre-line; overflow-x: auto; }
-.zentao-history-comment .zentao-steps > :first-child { margin-top: 0; }
-.zentao-history-comment .zentao-steps > :last-child { margin-bottom: 0; }
-.zentao-history-changes { color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }
-.zentao-history-changes summary { width: fit-content; cursor: pointer; }
-.zentao-history-changes dl { display: grid; gap: 4px; margin: 6px 0 0; }
-.zentao-history-changes dl > div { display: grid; grid-template-columns: minmax(66px, max-content) minmax(0, 1fr); gap: 8px; }
-.zentao-history-changes dd { margin: 0; }
-.zentao-history-more { align-self: flex-start; }
-.zentao-steps { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; background: var(--dsw-alias-bg-layer-2); }
-.zentao-image-button { max-width: 100%; padding: 0; cursor: zoom-in; }
-.zentao-image-button:disabled { cursor: default; }
-.zentao-image-button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-.zentao-inline-image { vertical-align: top; border: 0; border-radius: 6px; background: transparent; }
-.zentao-inline-image img { display: block; width: 100%; max-width: 100%; height: auto; border-radius: inherit; }
-.zentao-image-failed { display: inline-block; color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; padding: 4px 8px; }
-.zentao-attachments { display: flex; flex-direction: column; gap: 8px; }
-.zentao-attachments-empty { color: var(--dsw-alias-label-secondary); font-size: 13px; }
-.zentao-attachment-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
-.zentao-attachment { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.zentao-attachment-frame { display: block; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; overflow: hidden; background: var(--dsw-alias-bg-layer-2); }
-.zentao-attachment-frame img { display: block; width: 100%; height: 110px; object-fit: cover; }
-.zentao-attachment-link { color: var(--dsw-alias-brand-primary); font-size: 13px; overflow-wrap: anywhere; }
-.zentao-attachment-name { font-size: 11px; color: var(--dsw-alias-label-secondary); }
-.zentao-error { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 10px; color: var(--dsw-alias-label-primary); font-size: 13px; }
-.zentao-error-title { margin: 0; font-size: 14px; color: var(--dsw-alias-state-error-primary); }
-.zentao-detail .zentao-error { align-self: stretch; }
-.zentao-button-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-base); }
-.zentao-button-primary:hover:not(:disabled) { color: var(--dsw-alias-bg-base); filter: brightness(1.08); }
-.zentao-actions { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 12px 14px; background: var(--dsw-alias-bg-layer-2); }
-.zentao-actions-disabled { color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.zentao-actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.zentao-action-op { padding: 5px 12px; font-size: 12px; }
-.zentao-action-op-active { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-.zentao-action-form { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
-.zentao-action-buttons { display: flex; justify-content: flex-end; gap: 8px; }
-.zentao-action-feedback { font-size: 12px; }
-.zentao-action-feedback-ok { color: var(--dsw-alias-state-success-primary); }
-.zentao-action-feedback-err { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
-.zentao-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); font: 13px/1.5 system-ui, sans-serif; color: var(--dsw-alias-label-primary); min-width: 0; }
-.zentao-command-title { font-size: 14px; font-weight: 600; }
-.zentao-command-body, .zentao-command-group { display: flex; flex-direction: column; gap: 12px; }
-.zentao-command p { margin: 0; }
-.zentao-command-group { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 12px; }
-.zentao-command-group-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; }
-.zentao-command-count { border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; padding: 0 8px; font-variant-numeric: tabular-nums; }
-.zentao-command-more > summary { cursor: pointer; color: var(--dsw-alias-brand-primary); padding: 4px 0; }
-.zentao-command-more .zentao-card-row { margin-top: 12px; }
-.zentao-command-summary, .zentao-command-fallback { white-space: pre-wrap; overflow-wrap: anywhere; }
-.zentao-command-fallback { margin: 8px 0 0; max-height: 240px; overflow: auto; font: inherit; }
-.zentao-card-btn:focus-visible, .zentao-command-more > summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 3px; }
-.zentao-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.zentao-card-brand { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--dsw-alias-brand-primary); }
-.zentao-card-kind { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.zentao-card-dim { font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.zentao-card-error { font-size: 12px; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
-.zentao-card-body { display: flex; flex-direction: column; gap: 8px; }
-.zentao-card-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.zentao-card-row-main { flex: 1 1 220px; }
-.zentao-card-row + .zentao-card-row { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 12px; }
-.zentao-card-row-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.zentao-card-row-title { font-weight: 500; overflow-wrap: anywhere; line-height: 1.35; }
-.zentao-card-row-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.zentao-card-btn { flex: none; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); padding: 3px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
-.zentao-card-btn:hover { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-`;
 
     return {
-      inject: ['slots', 'locale', 'layout'],
+      inject: ['slots', 'locale', 'layout', 'sessions', 'conversation'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'zentao-panel: dictionaries');
-        const t = ctx.locale.bind(NS);
-        ctx.slots.inject('main', () => ctx.slots.register({
-          name: 'main',
-          key: PANEL_ID,
-          locale: NS,
-        }, ZenTaoPage));
+        ctx.effect(() => ctx.locale.register(ns, { zh, en }), panelId + ': locale');
+        const t = ctx.locale.bind(ns);
+        ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: panelId, locale: ns },
+          () => h(Panel, { ctx, t })));
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-          name: 'sidebar.panellist',
-          id: PANEL_ID,
-          order: 20,
-          locale: NS,
-          label: () => t('panel.label'),
+          name: 'sidebar.panellist', id: panelId, order: 20, locale: ns, label: () => t('panel'),
         }, panel.Icon));
-
-        const cardActions = {
-          openRecord(target) {
-            focusChannel.request(target);
-            try {
-              ctx.layout.selectPanel(PANEL_ID);
-            } catch (error) {
-              focusChannel.clear();
-              throw error;
-            }
-          },
-          openDraft(draft) {
-            draftChannel.request(draft);
-            try {
-              ctx.layout.selectPanel(PANEL_ID);
-            } catch (error) {
-              draftChannel.clear();
-              throw error;
-            }
-          },
-        };
-
-        // Slash commands and model tool calls have different dispatch seats.
-        // CommandNodeView passes { node: CommandNode }, keyed by node.name.
-        ctx.slots.inject('conversation.chat.commandview', function* () {
-          for (const key of ['zentao', 'zentao-mine', 'zentao-help']) {
-            yield ctx.slots.register({ name: 'conversation.chat.commandview', key, locale: NS, inject: () => cardActions }, ZentaoCommandCard);
-          }
-        });
-        ctx.slots.inject('tool.call.toolview', function* () {
-          for (const key of ['zentao_bug', 'zentao_bugs', 'zentao_story', 'zentao_stories', 'zentao_draft_story', 'zentao_create_story']) {
-            yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: NS, inject: () => cardActions }, ZentaoToolCard);
-          }
-        });
       },
     };
   },

@@ -18,6 +18,7 @@ function host(credentials, approve) {
     credentials,
     webServer: { register(value) { route = value; return () => {}; } },
     tools: { register(definition) { tools.set(definition.name, definition); return () => {}; } },
+    skills: { register() {} },
     commands: { register(definition) { commands.set(definition.name, definition); return () => {}; } },
     approval: { request: approve },
   });
@@ -36,17 +37,46 @@ function host(credentials, approve) {
   };
 }
 
+test('all Jenkins tools register object parameter schemas with the expected required fields', () => {
+  const { tools } = host({});
+  const requiredByTool = {
+    jenkins_jobs: [],
+    jenkins_job_config: ['job'],
+    jenkins_save_job_config: ['job', 'xml', 'originalSha256'],
+    jenkins_recent_releases: [],
+    jenkins_build_status: ['job'],
+    jenkins_watch_build: ['job'],
+    jenkins_queue: ['job'],
+    jenkins_build_log: ['job', 'buildNumber'],
+    jenkins_start_build: ['job'],
+  };
+  assert.deepEqual([...tools.keys()].sort(), Object.keys(requiredByTool).sort());
+  for (const [name, { parameters }] of tools) {
+    const { type, properties, required = [] } = parameters;
+    assert.equal(type, 'object', name);
+    assert.ok(properties && Object.getPrototypeOf(properties) === Object.prototype, name);
+    assert.ok(Array.isArray(required), name);
+    for (const key of required) assert.ok(Object.hasOwn(properties, key), `${name}.${key}`);
+    for (const [key, property] of Object.entries(properties)) {
+      assert.notEqual(typeof property.required, 'boolean', `${name}.${key}`);
+    }
+    assert.deepEqual(required, requiredByTool[name], name);
+  }
+});
+
 test('the Windows host persists and restores connection, scopes the proxy, and requires Work approval', {
   skip: process.platform !== 'win32',
 }, async t => {
   const fixture = await createJenkinsFixture();
   t.after(fixture.close);
   let stored;
+  const backups = new Map();
   let denyStoreWrite = false;
   const credentials = {
-    readRecord: async () => stored,
+    readRecord: async key => key === 'jenkins-panel/default' ? stored : backups.get(key),
     async modifyRecord(_key, mutate) {
       if (denyStoreWrite) throw new Error('fixture store unavailable');
+      if (_key !== 'jenkins-panel/default') { backups.set(_key, await mutate(backups.get(_key))); return; }
       stored = await mutate(stored);
       return stored;
     },
@@ -109,17 +139,10 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
     assert.equal(stored, previous);
   });
 
-  await t.test('the same panel confirmation submits once, with the parameters shown', async () => {
-    const args = {
-      job, connectionId, requestId: randomUUID(), parameters: { BRANCH: 'panel-confirmed', RETRY: false, TARGET: 'test' },
-    };
+  await t.test('the owner proxy cannot submit a build', async () => {
     const initial = fixture.submitted.length;
-    const [left, right] = await Promise.all([server.request('start', args), server.request('start', args)]);
-    assert.equal(left.ok, true);
-    assert.equal(left.value.queueId, right.value.queueId);
-    assert.equal(fixture.submitted.length, initial + 1);
-    assert.deepEqual(fixture.submitted.at(-1).parameters, { BRANCH: 'panel-confirmed', RETRY: 'false', TARGET: 'test' });
-    assert.equal((await server.request('start', { ...args, requestId: randomUUID(), parameters: { BRANCH: 'only-one' } })).code, 'parameters-changed');
+    assert.equal((await server.request('start', { job, connectionId })).code, 'bad-request');
+    assert.equal(fixture.submitted.length, initial);
   });
 
   await t.test('a declined Work approval submits nothing and an acceptance submits the displayed parameters', async () => {
@@ -145,20 +168,11 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
     assert.equal(receipt.state, 'queued');
     assert.equal(receipt.queueId, fixture.submitted.at(-1).id);
     assert.equal(fixture.submitted.at(-1).parameters.BRANCH, 'accepted');
-    const command = server.commands.get('jenkins');
-    const queued = await command.handler({ rawInput: job + ' queue:' + receipt.queueId });
-    assert.equal(queued.kind, 'success');
-    const queuedCard = JSON.parse(queued.text);
-    assert.equal(queuedCard.queueId, receipt.queueId);
-    assert.equal(queuedCard.state, 'queued');
-    assert.equal(fixture.submitted.length, initial + 1);
+    const status = server.tools.get('jenkins_build_status');
+    assert.equal((await status.execute({ job, queueId: receipt.queueId }, exec())).state, 'queued');
     fixture.finish(fixture.submitted.at(-1), 98);
-    const result = await command.handler({ rawInput: job + ' #98' });
-    assert.equal(result.kind, 'success');
-    assert.equal(JSON.parse(result.text).build.number, 98);
-    const resolved = await command.handler({ rawInput: job + ' queue:' + receipt.queueId });
-    assert.equal(resolved.kind, 'success');
-    assert.equal(JSON.parse(resolved.text).build.number, 98);
+    assert.equal((await status.execute({ job, queueId: receipt.queueId }, exec())).build.number, 98);
+    assert.equal(server.commands.size, 0);
   });
 
   await t.test('Work confirms the chosen services and follows the same deployment to failure', async () => {
@@ -185,6 +199,36 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
     assert.equal(failed.stages[0].name, 'Test');
     assert.match(failed.log, /Fixture deployment failed/);
     assert.equal(fixture.submitted.length, initial + 1);
+  });
+
+  await t.test('XML edits require approval, validate XML, preserve an encrypted backup and verify the saved config', async () => {
+    const get = server.tools.get('jenkins_job_config');
+    const save = server.tools.get('jenkins_save_job_config');
+    const original = await get.execute({ job }, exec());
+    const args = { job, xml: original.xml.replace('原配置', '测试配置'), originalSha256: original.sha256 };
+    decision = async () => 'rejected';
+    await assert.rejects(save.execute(args, exec()), { code: 'approval-declined' });
+    assert.equal(backups.size, 0);
+    decision = async () => 'allowed-once';
+    await assert.rejects(save.execute({ ...args, xml: '<flow-definition>' }, exec()), { code: 'bad-request' });
+    assert.equal(backups.size, 0);
+    const result = await save.execute(args, exec());
+    assert.equal(result.verified, true);
+    assert.equal((await get.execute({ job }, exec())).xml, args.xml);
+    assert.equal((await get.execute({ job, backupId: result.backupId }, exec())).xml, original.xml);
+    assert.ok(!JSON.stringify([...backups.values()]).includes('原配置'));
+    await assert.rejects(save.execute(args, exec()), { code: 'config-changed' });
+  });
+
+  await t.test('release feed sorts numbered builds across nested jobs and the job directory keeps one row per job', async () => {
+    const catalog = await server.request('inventory', { connectionId });
+    assert.ok(catalog.ok, catalog.message);
+    const { releases, jobs, folders } = catalog.value;
+    assert.ok(folders.includes('Release Jobs'));
+    assert.equal(jobs.filter(item => item.fullName === job).length, 1);
+    assert.ok(releases.some(item => item.job === job && item.number === 98));
+    assert.ok(releases.some(item => item.job === deployment && item.number === 44));
+    assert.deepEqual(releases.map(item => item.timestamp), releases.map(item => item.timestamp).sort((a, b) => b - a));
   });
 
   await t.test('changing credentials invalidates an approval that was already pending', async () => {

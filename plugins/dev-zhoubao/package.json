@@ -1,0 +1,51 @@
+{
+  "name": "@local/dev-zhoubao",
+  "version": "1.0.0",
+  "engines": {
+    "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
+  },
+  "scripts": {
+    "test": "node --test test/range.test.mjs test/percent.test.mjs test/proxy-routes.test.mjs"
+  },
+  "license": "GPL-3.0-only",
+  "author": "黄悦峰",
+  "private": true,
+  "type": "module",
+  "description": "GitLab commit browser and weekly report workflow for Eden Work",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.bundle.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.png"
+  },
+  "files": [
+    "index.js",
+    "gitlab.js",
+    "connection.js",
+    "weekly.js",
+    "projects.json",
+    "client.bundle.js",
+    "cordis.patch.yml",
+    "locale/zh.json",
+    "locale/en.json",
+    "icon.png",
+    "ICON-NOTICE.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
