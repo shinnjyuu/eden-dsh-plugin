@@ -12,6 +12,11 @@ function createPanelUI(React, primitives, iconPath) {
       'service.connect': '连接设置',
       'service.retry': '重试',
       'service.back': '返回列表',
+      'pager.label': '分页',
+      'pager.previous': '上一页',
+      'pager.next': '下一页',
+      'pager.page': '第 {page} / {pages} 页 · 共 {total} 条',
+      'pager.unknown': '第 {page} 页',
     },
     en: {
       'service.checking': 'Checking connection…',
@@ -23,6 +28,11 @@ function createPanelUI(React, primitives, iconPath) {
       'service.connect': 'Connection settings',
       'service.retry': 'Retry',
       'service.back': 'Back to list',
+      'pager.label': 'Pagination',
+      'pager.previous': 'Previous',
+      'pager.next': 'Next',
+      'pager.page': '{page} / {pages} · {total} items',
+      'pager.unknown': 'Page {page}',
     },
   };
 
@@ -179,6 +189,19 @@ function createPanelUI(React, primitives, iconPath) {
         onChange: event => setQuery(event.target.value) }));
   }
 
+  function Pagination({ page, totalPages, total, pageSize = 20, loading, hasMore, onChange, t }) {
+    const pages = totalPages ?? (total == null ? null : Math.max(1, Math.ceil(total / pageSize)));
+    const label = (key, values = {}) => t ? t(key, values) : words.zh[key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+    const summary = pages == null ? label('pager.unknown', { page }) : label('pager.page', { page, pages, total });
+    const canAdvance = hasMore ?? (pages !== null && page < pages);
+    return h('nav', { className: 'ep-pager', 'aria-label': label('pager.label'), 'aria-busy': Boolean(loading) },
+      h('button', { type: 'button', className: 'ep-button', 'aria-disabled': loading || page <= 1,
+        onClick: () => { if (!loading && page > 1) onChange(page - 1); } }, label('pager.previous')),
+      h('span', { 'aria-live': 'polite' }, summary),
+      h('button', { type: 'button', className: 'ep-button', 'aria-disabled': loading || !canAdvance,
+        onClick: () => { if (!loading && canAdvance) onChange(page + 1); } }, label('pager.next')));
+  }
+
   function PanelHeader({ t, title, controls, action, state, onConnect, refreshLabel = '刷新', onRefresh }) {
     return h(React.Fragment, null, h('style', null, styles),
       h('header', { className: 'ep-head' },
@@ -190,18 +213,22 @@ function createPanelUI(React, primitives, iconPath) {
           h('button', { type: 'button', className: 'ep-button', disabled: state.status !== 'ready', onClick: onRefresh }, refreshLabel), action)));
   }
 
-  function useRead(api, action, args, revision = 0) {
+  function useRead(api, action, args, revision = 0, refreshOnRevision = false) {
     const key = args == null ? null : JSON.stringify(args);
     const [result, setResult] = React.useState({});
+    const previousRevision = React.useRef(revision);
     React.useEffect(() => {
       if (key === null) return;
       const controller = new AbortController();
+      const request = JSON.parse(key);
+      if (refreshOnRevision && revision !== previousRevision.current) request.refresh = true;
+      previousRevision.current = revision;
       const accept = data => {
         if (!controller.signal.aborted) setResult({ action, key, revision, ...data });
       };
-      api(action, JSON.parse(key), controller.signal).then(value => accept({ value }), error => accept({ error: error.message }));
+      api(action, request, controller.signal).then(value => accept({ value }), error => accept({ error: error.message }));
       return () => controller.abort();
-    }, [api, action, key, revision]);
+    }, [api, action, key, revision, refreshOnRevision]);
     return result.action === action && result.key === key && result.revision === revision ? result : { loading: key !== null };
   }
 
@@ -284,5 +311,5 @@ function createPanelUI(React, primitives, iconPath) {
   }
 
   const styles = __EDEN_PANEL_STYLES__;
-  return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
+  return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, Pagination, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
 }

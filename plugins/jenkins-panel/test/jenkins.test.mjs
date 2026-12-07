@@ -35,6 +35,61 @@ test('finds a branch job through its view and folder and keeps Jenkins parameter
   assert.throws(() => validateParameters(managed), { code: 'unsupported-parameters' });
 });
 
+test('panel pages a compact nested build feed and a lightweight job directory with scope-specific caching', async t => {
+  let now = 10_000;
+  t.mock.method(Date, 'now', () => now);
+  const jobs = Array.from({ length: 25 }, (_, i) => {
+    const name = 'service-' + String(i + 1).padStart(2, '0');
+    const builds = Array.from({ length: 5 }, (_, j) => ({
+      number: 5 - j, timestamp: i * 100 + 5 - j, result: i % 2 ? 'FAILURE' : 'SUCCESS',
+      actions: [{ parameters: [{ name: 'BRANCH', value: 'main' }, { name: 'CREDENTIAL', value: 'fixture-only' }] }],
+    }));
+    return { name, fullName: 'Deploy/' + name, builds, lastBuild: builds[0], definition: { scriptPath: 'pipeline.groovy' } };
+  });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const scope = url.pathname;
+    assert.ok(['/jenkins/api/json', '/jenkins/view/Deploy%20View/api/json', '/jenkins/job/Deploy/api/json'].includes(scope));
+    assert.equal(options.method, 'GET');
+    const tree = url.searchParams.get('tree');
+    assert.ok(tree.startsWith('jobs['));
+    assert.doesNotMatch(tree, /property|parameterDefinitions|config\.xml/);
+    if (tree.includes('builds[')) assert.match(tree, /builds\[number,result,building,timestamp,duration,displayName,actions\[causes\[userName,shortDescription\],parameters\[_class,name,value\]\],changeSets\[items\[commitId,msg\]\{0,3\}\]\]\{0,3\}/);
+    else assert.match(tree, /lastBuild\[number,result,building,timestamp\]/);
+    requests.push({ scope, tree });
+    const treeJobs = scope.includes('/job/') ? jobs : [{ name: 'Deploy', _class: 'com.cloudbees.hudson.plugins.folder.Folder', jobs }];
+    return Response.json({ views: [{ name: 'Deploy View' }], jobs: treeJobs });
+  });
+  const api = client({ baseURL: 'https://controller.example.test/jenkins/' });
+  const [first, second, failures] = await Promise.all([
+    api.browsePanel(), api.browsePanel({ page: 2 }), api.browsePanel({ status: 'failure', query: 'main' }),
+  ]);
+  assert.deepEqual([first.page, first.pageSize, first.total, first.totalPages], [1, 20, 75, 4]);
+  assert.deepEqual(first.counts, { all: 75, running: 0, failure: 36, success: 39 });
+  assert.deepEqual(first.items.slice(0, 3).map(item => item.id), ['Deploy/service-25#5', 'Deploy/service-25#4', 'Deploy/service-25#3']);
+  assert.equal(second.items.length, 20);
+  assert.ok(first.items.at(-1).build.timestamp > second.items[0].build.timestamp);
+  assert.equal(failures.total, 36);
+  assert.ok(!JSON.stringify(first).includes('fixture-only'));
+  assert.deepEqual(first.folders, ['Deploy']);
+  assert.equal(requests.length, 1);
+
+  const directory = await api.browsePanel({ mode: 'jobs', page: 2 });
+  assert.deepEqual([directory.page, directory.items.length, directory.total, directory.totalPages], [2, 5, 25, 2]);
+  assert.equal((await api.browsePanel({ mode: 'jobs', query: 'pipeline.groovy' })).total, 25);
+  assert.equal((await api.browsePanel({ mode: 'jobs', page: 99, status: 'success' })).page, 1);
+  assert.equal(requests.length, 2);
+  await api.browsePanel({ view: 'Deploy View' });
+  await api.browsePanel({ folder: 'Deploy' });
+  assert.deepEqual(requests.slice(2).map(request => request.scope), ['/jenkins/view/Deploy%20View/api/json', '/jenkins/job/Deploy/api/json']);
+  await api.browsePanel({ refresh: true });
+  await api.browsePanel({ page: 2 });
+  assert.equal(requests.length, 5);
+  now += 25_001;
+  await api.browsePanel();
+  assert.equal(requests.length, 6);
+});
+
 test('uses the crumb session in password mode and the correct request for a token build', async t => {
   const fixture = await createJenkinsFixture();
   t.after(fixture.close);

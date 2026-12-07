@@ -1,6 +1,6 @@
 {
   "name": "@local/dev-zhoubao",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "engines": {
     "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
   },
@@ -8,7 +8,7 @@
     "test": "node --test test/range.test.mjs test/percent.test.mjs test/proxy-routes.test.mjs"
   },
   "license": "GPL-3.0-only",
-  "author": "黄悦峰",
+  "author": "神兽",
   "private": true,
   "type": "module",
   "description": "GitLab commit browser and weekly report workflow for Eden Work",

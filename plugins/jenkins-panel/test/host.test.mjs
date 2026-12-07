@@ -232,6 +232,13 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
   });
 
   await t.test('changing credentials invalidates an approval that was already pending', async () => {
+    const browse = args => server.request('browse', { connectionId, ...args });
+    const catalog = await browse({ mode: 'jobs' });
+    assert.equal(catalog.ok, true, catalog.message);
+    assert.ok(catalog.value.items.some(item => item.job.fullName === job));
+    const beforeCached = fixture.requests.length;
+    await browse({ mode: 'jobs', query: 'test' });
+    assert.equal(fixture.requests.length, beforeCached);
     const initial = fixture.submitted.length;
     const asked = Promise.withResolvers();
     const answer = Promise.withResolvers();
@@ -240,6 +247,10 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
     await Promise.race([asked.promise, stale]);
     const saved = await server.request('saveConnection', { ...connection, authMode: 'token', secret: token });
     assert.equal(saved.ok, true);
+    assert.equal(saved.value.id, connectionId);
+    const beforeRead = fixture.requests.length;
+    assert.equal((await browse({ mode: 'jobs' })).ok, true);
+    assert.equal(fixture.requests[beforeRead].path, '/api/json');
     answer.resolve('allowed-once');
     await assert.rejects(stale, { code: 'connection-changed' });
     assert.equal(fixture.submitted.length, initial);

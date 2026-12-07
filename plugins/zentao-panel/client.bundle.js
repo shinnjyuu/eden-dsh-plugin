@@ -19,6 +19,11 @@ window.__ModuleLoader__.load({
           'service.connect': '连接设置',
           'service.retry': '重试',
           'service.back': '返回列表',
+          'pager.label': '分页',
+          'pager.previous': '上一页',
+          'pager.next': '下一页',
+          'pager.page': '第 {page} / {pages} 页 · 共 {total} 条',
+          'pager.unknown': '第 {page} 页',
         },
         en: {
           'service.checking': 'Checking connection…',
@@ -30,6 +35,11 @@ window.__ModuleLoader__.load({
           'service.connect': 'Connection settings',
           'service.retry': 'Retry',
           'service.back': 'Back to list',
+          'pager.label': 'Pagination',
+          'pager.previous': 'Previous',
+          'pager.next': 'Next',
+          'pager.page': '{page} / {pages} · {total} items',
+          'pager.unknown': 'Page {page}',
         },
       };
 
@@ -186,6 +196,19 @@ window.__ModuleLoader__.load({
             onChange: event => setQuery(event.target.value) }));
       }
 
+      function Pagination({ page, totalPages, total, pageSize = 20, loading, hasMore, onChange, t }) {
+        const pages = totalPages ?? (total == null ? null : Math.max(1, Math.ceil(total / pageSize)));
+        const label = (key, values = {}) => t ? t(key, values) : words.zh[key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+        const summary = pages == null ? label('pager.unknown', { page }) : label('pager.page', { page, pages, total });
+        const canAdvance = hasMore ?? (pages !== null && page < pages);
+        return h('nav', { className: 'ep-pager', 'aria-label': label('pager.label'), 'aria-busy': Boolean(loading) },
+          h('button', { type: 'button', className: 'ep-button', 'aria-disabled': loading || page <= 1,
+            onClick: () => { if (!loading && page > 1) onChange(page - 1); } }, label('pager.previous')),
+          h('span', { 'aria-live': 'polite' }, summary),
+          h('button', { type: 'button', className: 'ep-button', 'aria-disabled': loading || !canAdvance,
+            onClick: () => { if (!loading && canAdvance) onChange(page + 1); } }, label('pager.next')));
+      }
+
       function PanelHeader({ t, title, controls, action, state, onConnect, refreshLabel = '刷新', onRefresh }) {
         return h(React.Fragment, null, h('style', null, styles),
           h('header', { className: 'ep-head' },
@@ -197,18 +220,22 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'ep-button', disabled: state.status !== 'ready', onClick: onRefresh }, refreshLabel), action)));
       }
 
-      function useRead(api, action, args, revision = 0) {
+      function useRead(api, action, args, revision = 0, refreshOnRevision = false) {
         const key = args == null ? null : JSON.stringify(args);
         const [result, setResult] = React.useState({});
+        const previousRevision = React.useRef(revision);
         React.useEffect(() => {
           if (key === null) return;
           const controller = new AbortController();
+          const request = JSON.parse(key);
+          if (refreshOnRevision && revision !== previousRevision.current) request.refresh = true;
+          previousRevision.current = revision;
           const accept = data => {
             if (!controller.signal.aborted) setResult({ action, key, revision, ...data });
           };
-          api(action, JSON.parse(key), controller.signal).then(value => accept({ value }), error => accept({ error: error.message }));
+          api(action, request, controller.signal).then(value => accept({ value }), error => accept({ error: error.message }));
           return () => controller.abort();
-        }, [api, action, key, revision]);
+        }, [api, action, key, revision, refreshOnRevision]);
         return result.action === action && result.key === key && result.revision === revision ? result : { loading: key !== null };
       }
 
@@ -290,8 +317,8 @@ window.__ModuleLoader__.load({
         }, t('service.back')) : null;
       }
 
-      const styles = ".eden-service-panel, .ep-log-dialog {\n  --ep-bg: var(--dsw-alias-bg-base, #fff);\n  --ep-subtle: var(--dsw-alias-bg-layer-2, #f8f8f9);\n  --ep-line: var(--dsw-alias-border-l1, #ebebee);\n  --ep-ink: var(--dsw-alias-label-primary, #18181b);\n  --ep-secondary: var(--dsw-alias-label-secondary, #52525b);\n  color: var(--ep-ink);\n  background: var(--ep-bg);\n  font: 13px/1.5 system-ui, sans-serif;\n}\n.eden-service-panel { container: eden-service-panel / inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; }\n.eden-service-panel *, .ep-log-dialog * { box-sizing: border-box; }\n.ep-head, .ep-subbar, .ep-actions, .ep-segment, .ep-tabs, .ep-meta { display: flex; align-items: center; gap: 8px; }\n.ep-head, .ep-subbar { flex: none; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--ep-line); }\n.ep-head { min-height: 52px; padding-block: 6px; gap: 12px; }\n.ep-head h1 { font-size: 17px; line-height: 1.3; margin: 0; font-weight: 600; }\n.ep-actions { margin-inline-start: auto; flex-wrap: wrap; }\n.ep-head select, .ep-subbar input, .ep-button {\n  border: 1px solid var(--ep-line); border-radius: 7px; background: var(--ep-bg); color: var(--ep-ink);\n  height: 30px; padding: 0 10px; font: inherit; font-size: 12px;\n}\n.ep-head select { width: 145px; max-width: 100%; background: var(--ep-subtle); }\n.ep-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; cursor: pointer; }\n.ep-button:hover { background: var(--ep-subtle); }\n.ep-button.ep-primary { background: var(--ep-ink); color: var(--ep-bg); border-color: var(--ep-ink); }\n.ep-button:disabled { opacity: .5; cursor: default; }\n.ep-segment { padding: 2px; gap: 1px; border-radius: 7px; background: var(--ep-subtle); }\n.ep-segment button, .ep-tabs button { background: transparent; border: 0; color: var(--ep-secondary); font: inherit; font-size: 12px; cursor: pointer; }\n.ep-segment button { padding: 4px 10px; border-radius: 5px; }\n.ep-segment button[aria-pressed=true] { background: var(--ep-bg); color: var(--ep-ink); }\n.ep-subbar { min-height: 40px; justify-content: space-between; }\n.ep-tabs { gap: 0; }\n.ep-tabs button { height: 39px; padding: 0 9px; border-bottom: 2px solid transparent; }\n.ep-tabs button[aria-pressed=true] { border-bottom-color: var(--ep-ink); color: var(--ep-ink); }\n.ep-tabs small { margin-inline-start: 5px; font-variant-numeric: tabular-nums; }\n.ep-subbar input { width: min(220px,100%); }\n.ep-split, .ep-week { display: grid; grid-template-columns: minmax(200px, min(37%,380px)) minmax(0,1fr); flex: 1; min-height: 0; }\n.ep-week { grid-template-columns: minmax(180px,min(35%,300px)) minmax(0,1fr); }\n.ep-list, .ep-stats { border-right: 1px solid var(--ep-line); overflow: auto; }\n.ep-row { display: grid; gap: 5px; width: 100%; padding: 11px 18px; background: transparent; color: inherit; font: inherit;\n  text-align: start; cursor: pointer; border: 0; border-bottom: 1px solid var(--ep-line); overflow-wrap: anywhere; }\n.ep-row:hover, .ep-row[aria-pressed=true] { background: var(--ep-subtle); }\n.ep-row[aria-pressed=true] { box-shadow: inset 2px 0 var(--ep-ink); }\n.ep-row strong { font-weight: 550; }\n.ep-meta, .ep-notice, .ep-detail h3, .ep-stats h3 { color: var(--ep-secondary); font-size: 12px; }\n.ep-meta { flex-wrap: wrap; gap: 4px 8px; }\n.ep-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }\n.ep-dot[data-state]:not([data-state=ready]) { background: transparent; border: 1px solid currentColor; }\n.ep-pill { background: var(--ep-subtle); color: var(--ep-secondary); border-radius: 4px; padding: 1px 6px; font-size: 11px; }\n.ep-detail, .ep-stats, .ep-commits { overflow: auto; min-width: 0; padding: 20px 26px; overflow-wrap: anywhere; }\n.ep-detail h2 { margin: 6px 0; font-size: 17px; line-height: 1.45; }\n.ep-detail h3, .ep-stats h3 { margin: 18px 0 7px; }\n.ep-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--ep-line); }\n.ep-line, .ep-commit { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--ep-line); }\n.ep-line > :first-child { flex: 1; }\n.ep-notice, .eden-service-loading { padding: 8px 18px; margin: 0; }\n.ep-log-dialog { width: min(760px,92vw); }\n.ep-log { margin: 0; max-height: 55vh; overflow: auto; padding: 14px; border-radius: 7px; background: #18181b; color: #e4e4e7; font: 12px/1.65 ui-monospace, Consolas, monospace; }\n.ep-stats strong { font-size: 23px; }\n.ep-distribution { margin-block: 16px; }\n.ep-distribution label, .ep-group { display: flex; justify-content: space-between; gap: 8px; }\n.ep-track { margin-top: 6px; height: 5px; background: var(--ep-subtle); border-radius: 4px; overflow: hidden; }\n.ep-track > div { height: 100%; background: var(--ep-ink); }\n.ep-group { border-bottom: 1px solid var(--ep-line); padding-bottom: 6px; margin: 0; font-size: 13px; }\n.ep-commits section + section { margin-top: 18px; }\n.ep-commit { display: grid; grid-template-columns: 65px minmax(0,1fr) auto; }\n.ep-commit code, .ep-commit time { font-size: 11px; color: var(--ep-secondary); }\n:is(.eden-service-panel, .ep-log-dialog) :focus-visible { outline: 2px solid var(--ep-ink); outline-offset: -2px; }\n.eden-service-panel .eden-service-back { display: none; }\n@container eden-service-panel (max-width: 650px) {\n  .ep-head, .ep-subbar { padding-inline: 10px; gap: 4px; }\n  .ep-subbar input { margin-block: 4px; }\n  .ep-split { grid-template-columns: 1fr; }\n  .ep-split[data-detail-open=true] .ep-list, .ep-split[data-detail-open=false] .ep-detail { display: none; }\n  .ep-split .eden-service-back { display: inline-flex; margin-bottom: 8px; }\n  .ep-week { display: block; overflow: auto; }\n  .ep-stats { border: 0; border-bottom: 1px solid var(--ep-line); }\n  .ep-detail, .ep-stats, .ep-commits { padding: 16px; }\n}\n.eden-service-loading, .eden-service-empty {\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 13px;\n}\n.eden-service-empty {\n  min-height: 148px;\n  padding: 22px 16px;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  gap: 10px;\n  text-align: center;\n  overflow-wrap: anywhere;\n}\n.eden-service-empty strong { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }\n.eden-service-empty p { margin: 0; line-height: 1.55; }\n.eden-service-placeholders {\n  margin-top: 12px;\n  display: grid;\n  grid-template-columns: minmax(170px, .42fr) minmax(0, 1fr);\n  gap: 12px;\n}\n.eden-service-placeholders > div {\n  min-height: 148px;\n  border-radius: 10px;\n  background: var(--dsw-alias-bg-layer-2);\n  border: 1px solid var(--dsw-alias-border-l1);\n}\n.eden-service-dialog { width: min(440px, calc(100vw - 36px)); }\n.eden-service-form { display: grid; gap: 12px; }\n.eden-service-form label { display: grid; gap: 5px; min-width: 0; }\n.eden-service-form label > span:first-child { color: var(--dsw-alias-label-secondary); }\n.eden-service-field {\n  display: block;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  min-height: 32px;\n  padding: 5px 8px;\n  border: 1px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md, 8px);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 13px;\n  line-height: 20px;\n}\n.eden-service-field::placeholder { color: var(--dsw-alias-label-tertiary); }\n.eden-service-field:disabled { opacity: 0.6; }\ntextarea.eden-service-field { min-height: 60px; resize: vertical; }\n:is(.eden-service-panel, [role=\"dialog\"]) .eden-service-field:focus {\n  border-color: var(--dsw-alias-label-primary, #18181b);\n  outline: 2px solid var(--dsw-alias-label-primary, #18181b);\n  outline-offset: -2px;\n}\n.eden-service-form-error {\n  margin: 0;\n  color: var(--dsw-alias-label-primary, #18181b);\n  overflow-wrap: anywhere;\n}\n.eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n\n.zentao-steps { overflow-wrap: anywhere; line-height: 1.7; }\n.zentao-steps table { display: block; overflow: auto; }\n.zentao-image-button { display: inline-flex; max-width: 100%; border: 0; padding: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }\n.zentao-image-button img { object-fit: contain; max-width: 100%; height: auto; max-height: 320px; }\n.zentao-attachment-frame img { max-width: 120px; max-height: 80px; }\n.zentao-attachments { margin-top: 16px; }\n.zentao-attachment-grid, .zentao-history-entry { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }\n.zentao-attachment { display: grid; gap: 3px; }\n.zentao-history-list { list-style: none; margin: 0; padding: 0; }\n.zentao-history-item { margin-block: 10px; border-left: 1px solid var(--ep-line); padding-left: 12px; }\n.zentao-history-entry, .zentao-attachment-name { font-size: 12px; color: var(--ep-secondary); }\n";
-      return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
+      const styles = ".eden-service-panel, .ep-log-dialog {\n  --ep-bg: var(--dsw-alias-bg-base, #fff);\n  --ep-subtle: var(--dsw-alias-bg-layer-2, #f8f8f9);\n  --ep-line: var(--dsw-alias-border-l1, #ebebee);\n  --ep-border: var(--ep-line);\n  --ep-ink: var(--dsw-alias-label-primary, #18181b);\n  --ep-secondary: var(--dsw-alias-label-secondary, #52525b);\n  color: var(--ep-ink);\n  background: var(--ep-bg);\n  font: 13px/1.5 system-ui, sans-serif;\n}\n.eden-service-panel { container: eden-service-panel / inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; }\n.eden-service-panel *, .ep-log-dialog * { box-sizing: border-box; }\n.ep-head, .ep-subbar, .ep-actions, .ep-segment, .ep-tabs, .ep-meta { display: flex; align-items: center; gap: 8px; }\n.ep-head, .ep-subbar { flex: none; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--ep-line); }\n.ep-head { min-height: 52px; padding-block: 6px; gap: 12px; }\n.ep-head h1 { font-size: 17px; line-height: 1.3; margin: 0; font-weight: 600; }\n.ep-actions { margin-inline-start: auto; flex-wrap: wrap; }\n.ep-head select, .ep-subbar input, .ep-button {\n  border: 1px solid var(--ep-line); border-radius: 7px; background: var(--ep-bg); color: var(--ep-ink);\n  height: 30px; padding: 0 10px; font: inherit; font-size: 12px;\n}\n.ep-head select { width: 145px; max-width: 100%; background: var(--ep-subtle); }\n.ep-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; cursor: pointer; }\n.ep-button:hover { background: var(--ep-subtle); }\n.ep-button.ep-primary { background: var(--ep-ink); color: var(--ep-bg); border-color: var(--ep-ink); }\n.ep-button:disabled { opacity: .5; cursor: default; }\n.ep-segment { padding: 2px; gap: 1px; border-radius: 7px; background: var(--ep-subtle); }\n.ep-segment button, .ep-tabs button { background: transparent; border: 0; color: var(--ep-secondary); font: inherit; font-size: 12px; cursor: pointer; }\n.ep-segment button { padding: 4px 10px; border-radius: 5px; }\n.ep-segment button[aria-pressed=true] { background: var(--ep-bg); color: var(--ep-ink); }\n.ep-subbar { min-height: 40px; justify-content: space-between; }\n.ep-tabs { gap: 0; }\n.ep-tabs button { height: 39px; padding: 0 9px; border-bottom: 2px solid transparent; }\n.ep-tabs button[aria-pressed=true] { border-bottom-color: var(--ep-ink); color: var(--ep-ink); }\n.ep-tabs small { margin-inline-start: 5px; font-variant-numeric: tabular-nums; }\n.ep-subbar input { width: min(220px,100%); }\n.ep-split, .ep-week { display: grid; grid-template-columns: minmax(200px, min(37%,380px)) minmax(0,1fr); flex: 1; min-height: 0; }\n.ep-week { grid-template-columns: minmax(180px,min(35%,300px)) minmax(0,1fr); }\n.ep-list-pane { display: grid; grid-template-rows: minmax(0,1fr) auto; min-width: 0; min-height: 0; }\n.ep-list-pane, .ep-stats { border-inline-end: 1px solid var(--ep-line); }\n.ep-list, .ep-stats { overflow: auto; }\n.ep-pager { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 38px;\n  padding: 4px 6px; border-top: 1px solid var(--ep-border); color: var(--ep-secondary); font-size: 12px; }\n.ep-pager span { text-align: center; line-height: 1.2; font-variant-numeric: tabular-nums; }\n.ep-pager .ep-button { flex: none; height: 26px; padding-inline: 5px; }\n.ep-pager .ep-button[aria-disabled=true] { opacity: .5; cursor: default; background: var(--ep-bg); }\n.ep-row { display: grid; gap: 5px; width: 100%; padding: 11px 18px; background: transparent; color: inherit; font: inherit;\n  text-align: start; cursor: pointer; border: 0; border-bottom: 1px solid var(--ep-line); overflow-wrap: anywhere; }\n.ep-row:hover, .ep-row[aria-pressed=true] { background: var(--ep-subtle); }\n.ep-row[aria-pressed=true] { box-shadow: inset 2px 0 var(--ep-ink); }\n.ep-row strong { font-weight: 550; }\n.ep-meta, .ep-notice, .ep-detail h3, .ep-stats h3 { color: var(--ep-secondary); font-size: 12px; }\n.ep-meta { flex-wrap: wrap; gap: 4px 8px; }\n.ep-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }\n.ep-dot[data-state]:not([data-state=ready]) { background: transparent; border: 1px solid currentColor; }\n.ep-pill { background: var(--ep-subtle); color: var(--ep-secondary); border-radius: 4px; padding: 1px 6px; font-size: 11px; }\n.ep-detail, .ep-stats, .ep-commits { overflow: auto; min-width: 0; padding: 20px 26px; overflow-wrap: anywhere; }\n.ep-detail h2 { margin: 6px 0; font-size: 17px; line-height: 1.45; }\n.ep-detail h3, .ep-stats h3 { margin: 18px 0 7px; }\n.ep-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--ep-line); }\n.ep-line, .ep-commit { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--ep-line); }\n.ep-line > :first-child { flex: 1; }\n.ep-notice, .eden-service-loading { padding: 8px 18px; margin: 0; }\n.ep-log-dialog { width: min(760px,92vw); }\n.ep-log { margin: 0; max-height: 55vh; overflow: auto; padding: 14px; border-radius: 7px; background: #18181b; color: #e4e4e7; font: 12px/1.65 ui-monospace, Consolas, monospace; }\n.ep-stats strong { font-size: 23px; }\n.ep-distribution { margin-block: 16px; }\n.ep-distribution label, .ep-group { display: flex; justify-content: space-between; gap: 8px; }\n.ep-track { margin-top: 6px; height: 5px; background: var(--ep-subtle); border-radius: 4px; overflow: hidden; }\n.ep-track > div { height: 100%; background: var(--ep-ink); }\n.ep-group { border-bottom: 1px solid var(--ep-line); padding-bottom: 6px; margin: 0; font-size: 13px; }\n.ep-commits section + section { margin-top: 18px; }\n.ep-commit { display: grid; grid-template-columns: 65px minmax(0,1fr) auto; }\n.ep-commit code, .ep-commit time { font-size: 11px; color: var(--ep-secondary); }\n:is(.eden-service-panel, .ep-log-dialog) :focus-visible { outline: 2px solid var(--ep-ink); outline-offset: -2px; }\n.eden-service-panel .eden-service-back { display: none; }\n@container eden-service-panel (max-width: 650px) {\n  .ep-head, .ep-subbar { padding-inline: 10px; gap: 4px; }\n  .ep-subbar input { margin-block: 4px; }\n  .ep-split { grid-template-columns: 1fr; }\n  .ep-list-pane { border-inline-end: 0; }\n  .ep-split[data-detail-open=true] .ep-list-pane, .ep-split[data-detail-open=false] .ep-detail { display: none; }\n  .ep-split .eden-service-back { display: inline-flex; margin-bottom: 8px; }\n  .ep-week { display: block; overflow: auto; }\n  .ep-stats { border: 0; border-bottom: 1px solid var(--ep-line); }\n  .ep-detail, .ep-stats, .ep-commits { padding: 16px; }\n}\n.eden-service-loading, .eden-service-empty {\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 13px;\n}\n.eden-service-empty {\n  min-height: 148px;\n  padding: 22px 16px;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  gap: 10px;\n  text-align: center;\n  overflow-wrap: anywhere;\n}\n.eden-service-empty strong { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }\n.eden-service-empty p { margin: 0; line-height: 1.55; }\n.eden-service-placeholders {\n  margin-top: 12px;\n  display: grid;\n  grid-template-columns: minmax(170px, .42fr) minmax(0, 1fr);\n  gap: 12px;\n}\n.eden-service-placeholders > div {\n  min-height: 148px;\n  border-radius: 10px;\n  background: var(--dsw-alias-bg-layer-2);\n  border: 1px solid var(--dsw-alias-border-l1);\n}\n.eden-service-dialog { width: min(440px, calc(100vw - 36px)); }\n.eden-service-form { display: grid; gap: 12px; }\n.eden-service-form label { display: grid; gap: 5px; min-width: 0; }\n.eden-service-form label > span:first-child { color: var(--dsw-alias-label-secondary); }\n.eden-service-field {\n  display: block;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  min-height: 32px;\n  padding: 5px 8px;\n  border: 1px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md, 8px);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 13px;\n  line-height: 20px;\n}\n.eden-service-field::placeholder { color: var(--dsw-alias-label-tertiary); }\n.eden-service-field:disabled { opacity: 0.6; }\ntextarea.eden-service-field { min-height: 60px; resize: vertical; }\n:is(.eden-service-panel, [role=\"dialog\"]) .eden-service-field:focus {\n  border-color: var(--dsw-alias-label-primary, #18181b);\n  outline: 2px solid var(--dsw-alias-label-primary, #18181b);\n  outline-offset: -2px;\n}\n.eden-service-form-error {\n  margin: 0;\n  color: var(--dsw-alias-label-primary, #18181b);\n  overflow-wrap: anywhere;\n}\n.eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n\n.zentao-steps { overflow-wrap: anywhere; line-height: 1.7; }\n.zentao-steps table { display: block; overflow: auto; }\n.zentao-image-button { display: inline-flex; max-width: 100%; border: 0; padding: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }\n.zentao-image-button img { object-fit: contain; max-width: 100%; height: auto; max-height: 320px; }\n.zentao-attachment-frame img { max-width: 120px; max-height: 80px; }\n.zentao-attachments { margin-top: 16px; }\n.zentao-attachment-grid, .zentao-history-entry { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }\n.zentao-attachment { display: grid; gap: 3px; }\n.zentao-history-list { list-style: none; margin: 0; padding: 0; }\n.zentao-history-item { margin-block: 10px; border-left: 1px solid var(--ep-line); padding-left: 12px; }\n.zentao-history-entry, .zentao-attachment-name { font-size: 12px; color: var(--ep-secondary); }\n";
+      return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, Pagination, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
     }
     const panel = createPanelUI(React, primitives, "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 12l3 3 5-6");
     const h = React.createElement;
@@ -302,6 +329,8 @@ window.__ModuleLoader__.load({
     const FILE_PREFIX = '/zentao-api/file/';
     const zh = {
       ...panel.words.zh,
+      'browse.limited': '搜索和计数基于每个产品最近读取的工单。选择单个产品并清空搜索可翻看更早的记录。',
+      'browse.failed': '部分产品读取失败。可刷新重试。',
       'panel': '禅道',
       // connection settings
       'settings.title': '连接禅道',
@@ -398,6 +427,8 @@ window.__ModuleLoader__.load({
 
     const en = {
       ...panel.words.en,
+      'browse.limited': 'Search and counts cover recent records from each product. Select one product and clear the search to browse older records.',
+      'browse.failed': 'Some products could not be loaded. Refresh to retry.',
       'panel': 'ZenTao',
       'settings.title': 'Connect to ZenTao',
       'settings.close': 'Close',
@@ -765,22 +796,31 @@ window.__ModuleLoader__.load({
       const [selectedProduct, setProduct] = React.useState('all');
       const [view, setView] = React.useState('assignedToMe');
       const [query, setQuery] = React.useState('');
-      const [offset, setOffset] = React.useState(0);
+      const [page, setPage] = React.useState(1);
+      const [catalog, setCatalog] = React.useState(null);
       const [selection, select] = React.useState(null);
       const [detailOpen, setDetailOpen] = React.useState(false);
       const listRef = React.useRef(null);
-      const change = setter => value => { setter(value); setOffset(0); select(null); setDetailOpen(false); };
-      const products = state.products ?? [];
+      const navigate = next => {
+        setPage(next);
+        select(null);
+        setDetailOpen(false);
+        if (listRef.current) listRef.current.scrollTop = 0;
+      };
+      const change = setter => value => { setter(value); navigate(1); };
+      const products = (catalog?.initial === state.products ? catalog?.products : state.products) ?? [];
       const productId = products.some(p => String(p.id) === selectedProduct) ? selectedProduct : 'all';
       const productName = row => row.productName || products.find(p => String(p.id) === String(row.product))?.name || String(row.product ?? '—');
-      const entity = kind === 'bug' ? 'bugs' : 'stories';
       const read = panel.useRead(api, kind === 'bug' ? 'productBugs' : 'productStories',
-        state.status === 'ready' ? { productId, view, query, offset } : null, revision);
+        state.status === 'ready' ? { productId, view, query, page } : null, revision, true);
       const data = read.value;
-      const rows = data?.[entity] ?? [];
+      React.useEffect(() => {
+        if (data?.products) setCatalog({ initial: state.products, products: data.products });
+      }, [data, state.products]);
+      const rows = data?.items ?? [];
       const current = rows.find(row => row.id === selection) ?? rows[0];
       return h('section', { className: 'eden-service-panel' },
-        h(panel.PanelHeader, { t, title: t('panel'), state, onConnect: connection.show, onRefresh: () => { refresh(); connection.check(); },
+        h(panel.PanelHeader, { t, title: t('panel'), state, onConnect: connection.show, onRefresh: () => { navigate(1); refresh(); },
           action: state.status === 'ready' && h(StoryRequest, { ctx, productId, products }),
           controls: h(React.Fragment, null, h('select', { value: productId, 'aria-label': '产品', onChange: e => change(setProduct)(e.target.value) },
             h('option', { value: 'all' }, '全部产品'), products.map(p => h('option', { key: p.id, value: p.id }, p.name))),
@@ -789,17 +829,18 @@ window.__ModuleLoader__.load({
         state.status === 'ready' && h(React.Fragment, null,
           h(panel.BrowseBar, { tabs, counts: data?.counts, view, setView: change(setView), query, setQuery: change(setQuery), placeholder: '搜索标题、编号或关键词...' }),
           h(panel.ReadState, { read }),
-          data && (data.failedProductIds.length || data.incompleteProductIds.length) > 0
-            ? h('p', { role: 'status', className: 'ep-notice' }, '部分产品未读全，计数仅含已读取的工单。') : null,
+          data?.failedProductIds.length > 0 && h('p', { role: 'status', className: 'ep-notice' }, t('browse.failed')),
+          data?.incompleteProductIds.length > 0 && h('p', { className: 'ep-notice' }, t('browse.limited')),
           h('div', { className: 'ep-split', 'data-detail-open': detailOpen },
-            h('div', { className: 'ep-list', ref: listRef }, rows.map(row =>
-              h('button', { type: 'button', className: 'ep-row', key: row.id, 'aria-pressed': current?.id === row.id, onClick: () => { select(row.id); setDetailOpen(true); } },
-                h('span', { className: 'ep-meta' }, h('code', null, '#' + row.id), productId === 'all' && h('span', { className: 'ep-pill' }, productName(row)), row.updated),
-                h('strong', null, row.title), h('span', { className: 'ep-meta' }, h('i', { className: 'ep-dot' }), h('span', null, statusLabel(t, row.status)),
-                  h('span', null, 'P' + (row.pri || '—')), row.severity && h('span', null, 'S' + row.severity), h('span', null, row.assignedTo || '未指派')))),
-              data && !rows.length && h(panel.EmptyState, { title: '没有匹配的工单' }),
-              offset > 0 && h('button', { className: 'ep-button', onClick: () => setOffset(offset - 200) }, '上一页'),
-              offset + rows.length < data?.total && h('button', { className: 'ep-button', onClick: () => setOffset(offset + 200) }, '下一页')),
+            h('div', { className: 'ep-list-pane' },
+              h('div', { className: 'ep-list', ref: listRef }, rows.map(row =>
+                h('button', { type: 'button', className: 'ep-row', key: row.id, 'aria-pressed': current?.id === row.id, onClick: () => { select(row.id); setDetailOpen(true); } },
+                  h('span', { className: 'ep-meta' }, h('code', null, '#' + row.id), productId === 'all' && h('span', { className: 'ep-pill' }, productName(row)), row.updated),
+                  h('strong', null, row.title), h('span', { className: 'ep-meta' }, h('i', { className: 'ep-dot' }), h('span', null, statusLabel(t, row.status)),
+                    h('span', null, 'P' + (row.pri || '—')), row.severity && h('span', null, 'S' + row.severity), h('span', null, row.assignedTo || '未指派')))),
+                data && !rows.length && h(panel.EmptyState, { title: '没有匹配的工单' })),
+              h(panel.Pagination, { t, page: data?.page ?? page, totalPages: data?.totalPages, total: data?.total,
+                pageSize: data?.pageSize, hasMore: data?.hasMore, loading: read.loading, onChange: navigate })),
             h('article', { className: 'ep-detail' }, h(panel.BackToList, { t, open: detailOpen, onBack: () => setDetailOpen(false), listRef }),
               current && h(Detail, { key: kind + current.id, ctx, t, kind, item: current, product: productName(current), baseURL: state.connection.baseURL, revision })))),
         connection.open && h(ConnectionDialog, { t, status: state.connection, needsAuth: state.status === 'needs-auth', message: state.message,

@@ -10,6 +10,11 @@ const JOB_FIELDS = ITEM_FIELDS + ',builds[' + BUILD_FIELDS + ']{0,30}';
 const JOB_PARAMETERS = ',property[parameterDefinitions[' + PARAMETER_FIELDS + ']],'
   + 'actions[parameterDefinitions[' + PARAMETER_FIELDS + ']]';
 const OVERVIEW_FIELDS = ITEM_FIELDS + ',definition[scriptPath,scm[branches[name]]],inQueue,builds[' + BUILD_FIELDS + ']{0,10}';
+const PANEL_CACHE_TTL = 25_000;
+const PANEL_ITEM_FIELDS = 'name,fullName,displayName,url,_class';
+const PANEL_BUILD_FIELDS = 'number,result,building,timestamp,duration,displayName,'
+  + 'actions[causes[userName,shortDescription],parameters[_class,name,value]],changeSets[items[commitId,msg]{0,3}]';
+const PANEL_STATUS_TABS = ['all', 'running', 'failure', 'success'];
 const REQUEST_TIMEOUT = 12_000;
 
 export class JenkinsError extends Error {
@@ -205,6 +210,7 @@ export class JenkinsClient {
     this.connection = connection;
     this.signal = signal;
     this.authorization = 'Basic ' + Buffer.from(connection.username + ':' + connection.secret).toString('base64');
+    this.panelCache = new Map();
   }
 
   /** Constrain Jenkins API URLs and Location headers to the configured controller and context path. */
@@ -347,6 +353,96 @@ export class JenkinsClient {
     const releases = Array.from(jobs.values()).flatMap(job => job.builds.map(build => ({ ...build, job: job.fullName })))
       .sort((a, b) => b.timestamp - a.timestamp);
     return { jobs: [...jobs.values()], views: root.views, folders: [...folders], failures, releases };
+  }
+
+  async panelCatalog({ view, folder, mode }) {
+    const recent = mode === 'recent';
+    const scope = folder ? this.jobURL(folder) : view ? this.resolve('view/' + pathPart(view) + '/') : this.base;
+    const fields = PANEL_ITEM_FIELDS + (recent ? ',builds[' + PANEL_BUILD_FIELDS + ']{0,3}'
+      : ',lastBuild[number,result,building,timestamp],definition[scriptPath,scm[branches[name]]]');
+    const tree = `jobs[${fields},jobs[${fields},jobs[${fields}]]],views[name]`;
+    const root = await this.json(new URL('api/json', scope), tree);
+    const jobs = new Map();
+    const folders = new Set();
+    const failures = [];
+    let pending = [];
+    const collect = (entries, parentName) => {
+      for (const item of Array.isArray(entries) ? entries : []) {
+        const job = this.item(item, parentName);
+        if (job.folder) {
+          if (folders.has(job.fullName)) continue;
+          folders.add(job.fullName);
+          if (Array.isArray(item.jobs)) collect(item.jobs, job.fullName);
+          else pending.push(job.fullName);
+        } else if (recent) {
+          const builds = Array.isArray(item.builds) ? item.builds.slice(0, 3).map(summarizeBuild) : [];
+          jobs.set(job.fullName, builds.map(build => ({ id: job.fullName + '#' + build.number, job, build })));
+        } else {
+          const build = item.lastBuild ? summarizeBuild(item.lastBuild) : null;
+          const branch = item.definition?.scm?.branches?.[0]?.name ?? '';
+          const scriptPath = item.definition?.scriptPath ?? '';
+          jobs.set(job.fullName, [{ id: job.fullName, job: { ...job, branch, scriptPath }, build }]);
+        }
+      }
+    };
+    collect(root.jobs, folder);
+    // Each tree includes two levels of folder contents. Fetch deeper containers in small batches.
+    let remaining = 100;
+    while (pending.length && remaining > 0) {
+      const batch = pending.splice(0, Math.min(4, remaining));
+      remaining -= batch.length;
+      const results = await Promise.all(batch.map(async fullName => {
+        try {
+          return (await this.json(new URL('api/json', this.jobURL(fullName)), tree)).jobs;
+        } catch (error) {
+          this.signal?.throwIfAborted();
+          if (error.code === 'login-required') throw error;
+          failures.push(fullName);
+          return [];
+        }
+      }));
+      for (const [index, entries] of results.entries()) collect(entries, batch[index]);
+    }
+    failures.push(...pending);
+    const rows = [...jobs.values()].flat().sort((a, b) =>
+      (recent ? (b.build.timestamp ?? 0) - (a.build.timestamp ?? 0) : 0) || a.id.localeCompare(b.id));
+    const views = (Array.isArray(root.views) ? root.views : []).flatMap(item => typeof item?.name === 'string' ? [item.name] : []);
+    return { rows, views, folders: [...folders].sort(), failures: failures.sort() };
+  }
+
+  async browsePanel({ view = '', folder = '', mode = 'recent', status = 'all', query = '', page = 1, pageSize = 20, refresh } = {}, signal) {
+    positiveInteger(page, '页码');
+    positiveInteger(pageSize, '每页数量');
+    if (pageSize > 200 || !['recent', 'jobs'].includes(mode) || !PANEL_STATUS_TABS.includes(status)
+      || typeof view !== 'string' || typeof folder !== 'string' || (view && folder)) throw invalid('列表参数无效');
+    signal?.throwIfAborted();
+    if (refresh === true) this.panelCache.clear();
+    const key = JSON.stringify([mode, view, folder]);
+    let entry = this.panelCache.get(key);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      entry = { expiresAt: Infinity, result: null };
+      entry.result = this.panelCatalog({ view, folder, mode }).then(value => {
+        entry.expiresAt = Date.now() + PANEL_CACHE_TTL;
+        return value;
+      }, error => {
+        if (this.panelCache.get(key) === entry) this.panelCache.delete(key);
+        throw error;
+      });
+      if (this.panelCache.size >= 16) this.panelCache.delete(this.panelCache.keys().next().value);
+      this.panelCache.set(key, entry);
+    }
+    const { rows, ...metadata } = await entry.result;
+    signal?.throwIfAborted();
+    const needle = String(query).trim().toLowerCase();
+    const matches = rows.filter(({ id, job, build }) =>
+      [id, job.name, job.branch, job.scriptPath, build?.branch, build?.services, build?.changes, build?.trigger].join(' ').toLowerCase().includes(needle));
+    const counts = Object.fromEntries(PANEL_STATUS_TABS.map(tab => [tab,
+      tab === 'all' ? matches.length : matches.filter(row => row.build?.status === tab).length]));
+    const filtered = status === 'all' ? matches : matches.filter(row => row.build?.status === status);
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    page = Math.min(page, totalPages);
+    return { ...metadata, items: filtered.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total, totalPages, counts };
   }
 
   async getJobConfigXml(job) {

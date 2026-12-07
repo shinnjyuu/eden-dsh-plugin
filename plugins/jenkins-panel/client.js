@@ -10,6 +10,8 @@ window.__ModuleLoader__.load({
     const ns = 'jenkins.panel';
     const zh = {
       ...panel.words.zh,
+      'browse.select-job': '选择一个服务查看流水线详情',
+      'browse.select-build': '选择一次构建查看详情',
       panel: 'Jenkins', connection: '连接 Jenkins', save: '验证并保存', cancel: '取消', close: '关闭',
       saving: '正在验证…', connectFirst: '连接 Jenkins 后查看任务和构建记录。',
       address: '服务器地址', username: '用户名', auth: '认证方式', password: '密码', token: 'API Token',
@@ -19,6 +21,8 @@ window.__ModuleLoader__.load({
     };
     const en = {
       ...panel.words.en,
+      'browse.select-job': 'Select a job to view its pipeline',
+      'browse.select-build': 'Select a build to view its details',
       panel: 'Jenkins', connection: 'Connect to Jenkins', save: 'Verify and save', cancel: 'Cancel', close: 'Close',
       saving: 'Verifying…', connectFirst: 'Connect to Jenkins to browse jobs and builds.',
       address: 'Server URL', username: 'Username', auth: 'Authentication', password: 'Password', token: 'API token',
@@ -109,14 +113,14 @@ window.__ModuleLoader__.load({
       const info = panel.useRead(api, 'job', recent ? null : args, revision);
       const pipeline = panel.useRead(api, 'pipeline', recent ? null : args, revision);
       const stages = panel.useRead(api, 'stages', recent ? { ...args, buildNumber: build.number } : null, revision);
-      const state = t('status.' + ((build ?? job.builds[0])?.status ?? 'no-build'));
+      const state = t('status.' + ((build ?? info.value?.builds[0])?.status ?? 'no-build'));
       const prompt = recent
         ? '关于 Jenkins 构建 ' + job.fullName + ' #' + build.number + '（' + state + '），请用 jenkins-ops 跟踪构建并分析日志。如需回滚，请先说明依据和方案。'
         : '关于 Jenkins 服务 ' + job.fullName + '，请用 jenkins-ops 读取流水线和参数，帮我准备部署并跟踪构建，或讨论流水线配置调整。\n目标环境与要求：';
       const params = recent ? build.parameters : info.value?.parameters;
       return h(React.Fragment, null,
         h('header', { className: 'ep-detail-head' }, h('div', null,
-          h('div', { className: 'ep-meta' }, h('code', null, job.fullName), h('span', { className: 'ep-pill' }, job.builds.length ? state : '未构建')),
+          h('div', { className: 'ep-meta' }, h('code', null, job.fullName), (recent || info.value) && h('span', { className: 'ep-pill' }, state)),
           h('h2', null, job.name, recent && ' #' + build.number),
           recent && h('div', { className: 'ep-meta' }, h('span', null, build.trigger || '未知触发人'), h('span', null, relativeTime(build.timestamp)),
             build.duration != null && Math.round(build.duration / 1000) + ' 秒')),
@@ -148,51 +152,59 @@ window.__ModuleLoader__.load({
       const [mode, setMode] = React.useState('recent');
       const [view, setView] = React.useState('all');
       const [query, setQuery] = React.useState('');
+      const [page, setPage] = React.useState(1);
+      const [catalog, setCatalog] = React.useState(null);
       const [selected, select] = React.useState(null);
       const [log, setLog] = React.useState(null);
       const [detailOpen, setDetailOpen] = React.useState(false);
       const listRef = React.useRef(null);
-      const change = setter => value => { setter(value); select(null); setDetailOpen(false); setLog(null); };
+      const navigate = next => {
+        setPage(next);
+        select(null);
+        setDetailOpen(false);
+        setLog(null);
+        if (listRef.current) listRef.current.scrollTop = 0;
+      };
+      const change = setter => value => { setter(value); navigate(1); };
       const ready = state.status === 'ready';
-      const root = panel.useRead(api, 'inventory', ready ? { connectionId } : null, revision);
-      const scoped = panel.useRead(api, 'inventory', ready && scope.startsWith('view:') ? { connectionId, view: scope.slice(5) } : null, revision);
-      const read = scope.startsWith('view:') ? scoped : root;
+      const scopeArgs = scope.startsWith('view:') ? { view: scope.slice(5) } : scope ? { folder: scope.slice(7) } : {};
+      const read = panel.useRead(api, 'browse', ready ? { connectionId, ...scopeArgs, mode, status: view, query, page } : null, revision, true);
       const data = read.value;
-      const jobs = (data?.jobs ?? []).filter(j => !scope.startsWith('folder:') || j.fullName.startsWith(scope.slice(7) + '/'));
-      const byJob = new Map(jobs.map(job => [job.fullName, job]));
-      const events = mode === 'recent' ? (data?.releases ?? []).filter(b => byJob.has(b.job)).map(build =>
-        ({ id: build.job + '#' + build.number, job: byJob.get(build.job), build })) : jobs.map(job => ({ id: job.fullName, job, build: job.builds[0] }));
-      const matches = (row, filter) => filter === 'all' || row.build?.status === filter;
-      const counts = data && Object.fromEntries(tabs.map(([id]) => [id, events.filter(row => matches(row, id)).length]));
-      const needle = query.trim().toLowerCase();
-      const rows = events.filter(row => matches(row, view) && [row.id, row.job.name, row.job.branch, row.job.scriptPath, row.build?.branch, row.build?.services,
-        row.build?.changes, row.build?.trigger].join(' ').toLowerCase().includes(needle));
-      const current = rows.find(row => row.id === selected) ?? rows[0];
+      React.useEffect(() => {
+        if (!scope && data) setCatalog({ views: data.views, folders: data.folders });
+      }, [scope, data]);
+      const rows = data?.items ?? [];
+      const current = rows.find(row => row.id === selected);
       return h('section', { className: 'eden-service-panel' },
-        h(panel.PanelHeader, { t, title: 'Jenkins', state, onConnect: connection.show, onRefresh: refresh,
+        h(panel.PanelHeader, { t, title: 'Jenkins', state, onConnect: connection.show, onRefresh: () => { navigate(1); refresh(); },
           controls: h(React.Fragment, null, h('select', { value: scope, 'aria-label': '视图或文件夹', onChange: e => change(setScope)(e.target.value) },
-            h('option', { value: '' }, '全部视图'), (root.value?.views ?? []).map(v => h('option', { key: 'v' + v, value: 'view:' + v }, v)),
-            (root.value?.folders ?? []).map(f => h('option', { key: 'f' + f, value: 'folder:' + f }, f + '/'))),
+            h('option', { value: '' }, '全部视图'), (catalog?.views ?? []).map(v => h('option', { key: 'v' + v, value: 'view:' + v }, v)),
+            (catalog?.folders ?? []).map(f => h('option', { key: 'f' + f, value: 'folder:' + f }, f + '/'))),
             h(panel.Segment, { value: mode, options: modes, onChange: change(setMode) })) }),
         h(panel.ConnectionState, { t, state, onConnect: connection.show, retry: connection.check }),
         ready && h(React.Fragment, null,
-          h(panel.BrowseBar, { tabs, counts, view, setView: change(setView), query, setQuery: change(setQuery), placeholder: '搜索服务、流水线或分支...' }),
+          h(panel.BrowseBar, { tabs, counts: data?.counts, view, setView: change(setView), query, setQuery: change(setQuery),
+            placeholder: mode === 'recent' ? '搜索构建、服务或分支...' : '搜索服务、流水线或分支...' }),
           h(panel.ReadState, { read }), data?.failures.length > 0 && h('p', { className: 'ep-notice' }, '未读全的目录：' + data.failures.join('、')),
           h('div', { className: 'ep-split', 'data-detail-open': detailOpen },
-            h('div', { className: 'ep-list', ref: listRef }, rows.map(({ id, job, build }) => h('button', { type: 'button', className: 'ep-row',
-              key: id, 'aria-pressed': current?.id === id, onClick: () => { select(id); setDetailOpen(true); } },
-              h('span', { className: 'ep-meta' }, h('code', null, job.fullName), build && h('span', null, '#' + build.number), h('span', null, relativeTime(build?.timestamp))),
-              h('strong', null, mode === 'recent' ? build.changes[0] || job.name : job.name),
-              h('span', { className: 'ep-meta' }, h('i', { className: 'ep-dot' }), h('span', null, t('status.' + (build?.status ?? 'no-build'))),
-                (build?.branch || job.branch) && h('span', null, build?.branch || job.branch),
-                mode === 'jobs' && job.scriptPath && h('span', null, job.scriptPath), build?.trigger && h('span', null, build.trigger)))),
-              data && !rows.length && h(panel.EmptyState, { title: mode === 'recent' ? '暂无匹配的构建' : '暂无匹配的服务' })),
+            h('div', { className: 'ep-list-pane' },
+              h('div', { className: 'ep-list', ref: listRef }, rows.map(({ id, job, build }) => h('button', { type: 'button', className: 'ep-row',
+                key: id, 'aria-pressed': current?.id === id, onClick: () => { select(id); setDetailOpen(true); } },
+                h('span', { className: 'ep-meta' }, h('code', null, job.fullName), build && h('span', null, '#' + build.number), h('span', null, relativeTime(build?.timestamp))),
+                h('strong', null, mode === 'recent' ? build.changes[0] || job.name : job.name),
+                h('span', { className: 'ep-meta' }, h('i', { className: 'ep-dot' }), h('span', null, t('status.' + (build?.status ?? 'no-build'))),
+                  (build?.branch || job.branch) && h('span', null, build?.branch || job.branch),
+                  job.scriptPath && h('span', null, job.scriptPath), build?.trigger && h('span', null, build.trigger)))),
+                data && !rows.length && h(panel.EmptyState, { title: mode === 'recent' ? '暂无匹配的构建' : '暂无匹配的服务' })),
+              h(panel.Pagination, { t, page: data?.page ?? page, totalPages: data?.totalPages, total: data?.total,
+                pageSize: data?.pageSize, loading: read.loading, onChange: navigate })),
             h('article', { className: 'ep-detail' }, h(panel.BackToList, { t, open: detailOpen, onBack: () => setDetailOpen(false), listRef }),
-              current && h(Detail, { ctx, t, job: current.job, build: mode === 'recent' ? current.build : null, connectionId, revision,
-                onLog: build => setLog({ job: current.job.fullName, build }) })))),
+              current ? h(Detail, { ctx, t, job: current.job, build: mode === 'recent' ? current.build : null, connectionId, revision,
+                onLog: build => setLog({ job: current.job.fullName, build }) })
+                : rows.length > 0 && h(panel.EmptyState, { title: t(mode === 'recent' ? 'browse.select-build' : 'browse.select-job') })))),
         ready && log && h(LogModal, { ...log, ctx, t, connectionId, onClose: () => setLog(null) }),
         connection.open && h(ConnectionDialog, { t, connection: state.connection, message: state.message, onClose: connection.close,
-          onSaved: saved => { connection.accept(saved); change(setScope)(''); refresh(); } }));
+          onSaved: saved => { connection.accept(saved); setCatalog(null); change(setScope)(''); refresh(); } }));
     }
 
     return {

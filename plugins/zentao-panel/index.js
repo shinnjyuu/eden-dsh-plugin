@@ -199,7 +199,7 @@ function apply(ctx, config) {
   let client = new ZenTaoClient();
   let allowWrites = writeEnabled(config);
   let active = true;
-  ctx.effect(() => () => { active = false; });
+  ctx.effect(() => () => { active = false; client.invalidatePanelLists(); });
 
   function checkWrite(current) {
     if (!active || !allowWrites || current !== client || !current.configured) {
@@ -240,7 +240,7 @@ function apply(ctx, config) {
     if (!connection.configured) return { status: 'unconfigured', connection };
     const checked = client;
     try {
-      const products = await checked.products(signal);
+      const products = await checked.panelProducts(signal, true);
       if (checked !== client) return { status: 'error', message: '禅道连接已更改，请重试。' };
       return { status: 'ready', connection, products };
     } catch (error) {
@@ -264,7 +264,7 @@ function apply(ctx, config) {
   }
 
   /** One proxy action resolved against the ZenTao client. */
-  async function runAction(action, args, signal) {
+  async function runAction(action, args, signal, work = false) {
     switch (action) {
       case 'connection':
         return { ok: true, connection: connectionStatus() };
@@ -281,7 +281,7 @@ function apply(ctx, config) {
         let products;
         try {
           probe.configure(candidate);
-          products = await probe.products(signal);
+          products = await probe.panelProducts(signal);
           signal?.throwIfAborted();
         } catch (error) {
           return { ok: false, code: 'login-failed', message: describeError(error) };
@@ -303,6 +303,7 @@ function apply(ctx, config) {
             return { ok: false, code: 'save-failed', message: `连接配置保存失败：${describeError(error)}` };
           }
         }
+        client.invalidatePanelLists();
         client = probe;
         allowWrites = writeEnabled(args);
         return { ok: true, connection: connectionStatus(), products };
@@ -316,9 +317,13 @@ function apply(ctx, config) {
       case 'productBugs':
       case 'productStories': {
         const view = args.view ?? (args.browseType === 'all' ? 'all' : 'unclosed');
+        const entity = action === 'productBugs' ? 'bugs' : 'stories';
+        if (!work && args.offset === undefined) {
+          const data = await client.browseItems(entity, { ...args, view }, signal);
+          return { ok: true, ...data, [entity]: data.items };
+        }
         const offset = Number(args.offset ?? 0);
         if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('分页位置无效');
-        const entity = action === 'productBugs' ? 'bugs' : 'stories';
         return { ok: true, ...await client.listItems(entity, { ...args, view, offset, limit: MAX_PAGE_BUGS }, signal) };
       }
       case 'bug': {
@@ -457,7 +462,7 @@ function apply(ctx, config) {
     }), toolName);
   }
   const read = action => async (args, exec) => {
-    const result = await runAction(action, args, exec.signal);
+    const result = await runAction(action, args, exec.signal, true);
     if (!result.ok) throw new Error(result.message);
     return result;
   };

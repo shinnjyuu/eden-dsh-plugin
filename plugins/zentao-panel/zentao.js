@@ -6,6 +6,18 @@ const ROUTE_PREFIX = '/zentao-api';
 
 /** Default connection, used until the user configures their own in the panel. */
 const DEFAULT_BASE = '';
+const PANEL_CACHE_TTL = 30_000;
+const PANEL_RECENT_LIMIT = 60;
+const PRODUCT_VIEWS = {
+  bugs: { all: 'all', unclosed: 'unclosed', assignedToMe: 'assigntome', openedByMe: 'openedbyme' },
+  stories: { all: 'allstory', unclosed: 'unclosed', assignedToMe: 'assignedtome', openedByMe: 'openedbyme' },
+};
+
+function totalRecords(data) {
+  const value = data.pager?.recTotal ?? data.total;
+  const total = Number(value);
+  return value != null && value !== '' && Number.isSafeInteger(total) && total >= 0 ? total : null;
+}
 
 /**
  * Build the REST v2 base URL from a user-facing server root. Accepts forms like
@@ -70,6 +82,8 @@ class ZenTaoClient {
   constructor() {
     this.base = DEFAULT_BASE;
     this.lists = new Map();
+    this.panelCache = new Map();
+    this.panelReads = new AbortController();
     this.credentials = null;
     this.tokenPromise = null;
     this.tokenIssuedAt = 0;
@@ -89,7 +103,11 @@ class ZenTaoClient {
       || this.credentials?.password !== nextCredentials.password;
     this.base = base;
     this.credentials = nextCredentials;
-    if (changed) { this.invalidateToken(); this.lists.clear(); }
+    if (changed) {
+      this.invalidateToken();
+      this.lists = new Map();
+      this.invalidatePanelLists();
+    }
   }
 
   /** Whether usable credentials are configured. */
@@ -147,7 +165,10 @@ class ZenTaoClient {
   async getJson(path, signal) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       signal?.throwIfAborted();
-      const token = await this.token();
+      const pending = this.token();
+      const tokenPromise = this.tokenPromise;
+      const token = await pending;
+      signal?.throwIfAborted();
       const timeout = AbortSignal.timeout(30000);
       const response = await fetch(`${this.base}${path}`, {
         redirect: 'error', headers: { token, accept: 'application/json' },
@@ -155,7 +176,7 @@ class ZenTaoClient {
       });
       if (response.status === 401 && attempt === 0) {
         await response.body?.cancel();
-        this.invalidateToken();
+        if (this.tokenPromise === tokenPromise) this.invalidateToken();
         continue;
       }
       if (!response.ok) {
@@ -276,6 +297,138 @@ class ZenTaoClient {
     return products.map((p) => ({ id: p.id, name: p.name, code: p.code ?? null, status: p.status ?? null, order: p.order ?? null }));
   }
 
+  invalidatePanelLists() {
+    this.panelReads.abort();
+    this.panelReads = new AbortController();
+    this.panelCache.clear();
+  }
+
+  async cachedPanelRead(key, load, signal) {
+    signal?.throwIfAborted();
+    let entry = this.panelCache.get(key);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      // The in-flight request is shared across page, filter and search changes.
+      entry = { expiresAt: Infinity, result: null };
+      const cacheSignal = this.panelReads.signal;
+      entry.result = load(cacheSignal).then(value => {
+        entry.expiresAt = Date.now() + PANEL_CACHE_TTL;
+        return value;
+      }, error => {
+        if (this.panelCache.get(key) === entry) this.panelCache.delete(key);
+        throw error;
+      });
+      if (this.panelCache.size >= 64) this.panelCache.delete(this.panelCache.keys().next().value);
+      this.panelCache.set(key, entry);
+    }
+    const value = await entry.result;
+    signal?.throwIfAborted();
+    return value;
+  }
+
+  panelProducts(signal, refresh = false) {
+    if (refresh) this.panelCache.delete('products');
+    return this.cachedPanelRead('products', cacheSignal => this.products(cacheSignal), signal);
+  }
+
+  async productPage(entity, productId, view, page, pageSize, signal) {
+    const browseType = PRODUCT_VIEWS[entity][view];
+    const params = new URLSearchParams({ browseType, orderBy: 'id_desc', page, limit: pageSize, pageID: page, recPerPage: pageSize });
+    const data = await this.getJson(`/products/${productId}/${entity}?${params}`, signal);
+    if (!Array.isArray(data[entity]) || data.status === 'fail') throw new Error('产品列表读取失败');
+    const items = data[entity].slice(0, pageSize).map(item => {
+      const row = entity === 'bugs' ? this.bugSummary(item) : this.storySummary(item);
+      delete row.steps;
+      delete row.description;
+      return { ...row, product: row.product ?? productId };
+    });
+    const total = totalRecords(data);
+    const hasMore = total != null ? page * pageSize < total : items.length === pageSize;
+    return { items, total: total ?? (hasMore || (page > 1 && !items.length) ? null : (page - 1) * pageSize + items.length), hasMore };
+  }
+
+  async panelSnapshot(entity, productId, signal) {
+    const products = productId === 'all' ? await this.panelProducts(signal) : [{ id: productId }];
+    const rows = new Map();
+    const failedProductIds = [];
+    const incompleteProductIds = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < products.length) {
+        const { id, name } = products[next++];
+        try {
+          if (!Number.isSafeInteger(Number(id)) || Number(id) < 1) throw new Error('产品编号无效');
+          const { items, hasMore } = await this.productPage(entity, Number(id), 'all', 1, PANEL_RECENT_LIMIT, signal);
+          for (const item of items) rows.set(String(item.id), { ...item, productName: name ?? null });
+          if (hasMore) incompleteProductIds.push(id);
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error.status === 401) throw error;
+          failedProductIds.push(id);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(5, products.length) }, worker));
+    return { rows: [...rows.values()].sort((a, b) => Number(b.id) - Number(a.id)), failedProductIds, incompleteProductIds };
+  }
+
+  async browseItems(entity, { productId = 'all', view = 'all', query = '', page = 1, pageSize = 20, refresh }, signal) {
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 200
+      || !Number.isSafeInteger(page * pageSize)) throw new Error('分页参数无效');
+    let id = productId === 'all' ? productId : Number(productId);
+    if (id !== 'all' && (!Number.isSafeInteger(id) || id < 1)) throw new Error('产品编号无效');
+    if (!Object.hasOwn(PRODUCT_VIEWS[entity], view)) throw new Error('未知禅道视图');
+    let products;
+    if (refresh === true) {
+      this.invalidatePanelLists();
+      products = await this.panelProducts(signal);
+      if (id !== 'all' && !products.some(product => Number(product.id) === id)) id = 'all';
+    }
+    const needle = String(query).trim().toLowerCase().replace(/^#/, '');
+    if (id !== 'all' && !needle) {
+      const read = number => this.cachedPanelRead(JSON.stringify([entity, id, view, number, pageSize]),
+        cacheSignal => this.productPage(entity, id, view, number, pageSize, cacheSignal), signal);
+      let { items, total, hasMore } = await read(page);
+      let totalPages = total == null ? null : Math.max(1, Math.ceil(total / pageSize));
+      if (totalPages !== null && page > totalPages) {
+        page = totalPages;
+        ({ items, total, hasMore } = await read(page));
+        totalPages = total == null ? null : Math.max(1, Math.ceil(total / pageSize));
+      } else if (totalPages === null && !items.length && page > 1) {
+        const previous = await read(page - 1);
+        if (previous.items.length) {
+          page -= 1;
+          items = previous.items;
+          total = (page - 1) * pageSize + items.length;
+          totalPages = page;
+          hasMore = false;
+        }
+      }
+      return { items, page, pageSize, total, totalPages, hasMore, counts: { [view]: total }, products,
+        failedProductIds: [], incompleteProductIds: [] };
+    }
+
+    const snapshot = await this.cachedPanelRead(JSON.stringify([entity, id]), cacheSignal => this.panelSnapshot(entity, id, cacheSignal), signal);
+    const { rows, failedProductIds, incompleteProductIds } = snapshot;
+    const matches = rows.filter(row => [row.id, row.title, row.assignedTo, row.productName, row.keywords].join(' ').toLowerCase().includes(needle));
+    const filters = this.itemFilters();
+    const counts = Object.fromEntries(Object.entries(filters).map(([key, filter]) => [key, matches.filter(filter).length]));
+    const filtered = matches.filter(filters[view]);
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    page = Math.min(page, totalPages);
+    return { items: filtered.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total, totalPages,
+      hasMore: page < totalPages, counts, products, failedProductIds, incompleteProductIds };
+  }
+
+  itemFilters() {
+    const account = this.credentials.account;
+    return {
+      all: () => true, unclosed: row => row.status !== 'closed',
+      assignedToMe: row => row.status !== 'closed' && row.assignedTo === account,
+      openedByMe: row => row.openedBy === account,
+    };
+  }
+
   async fetchItems(entity, productId, signal) {
     const products = productId === undefined || productId === 'all'
       ? await this.products(signal) : [{ id: Number(productId) }];
@@ -332,12 +485,7 @@ class ZenTaoClient {
       }
     }
     const { rows, failedProductIds, incompleteProductIds } = entry.data;
-    const account = this.credentials.account;
-    const filters = {
-      all: () => true, unclosed: row => row.status !== 'closed',
-      assignedToMe: row => row.status !== 'closed' && row.assignedTo === account,
-      openedByMe: row => row.openedBy === account,
-    };
+    const filters = this.itemFilters();
     if (!Object.hasOwn(filters, view)) throw new Error('未知禅道视图');
     const counts = Object.fromEntries(Object.entries(filters).map(([key, filter]) => [key, rows.filter(filter).length]));
     const needle = String(query).trim().toLowerCase().replace(/^#/, '');
@@ -577,6 +725,7 @@ class ZenTaoClient {
 
     const payload = await this.postJson(`/story/create?productID=${encodeURIComponent(String(productId))}`, body, ensureCurrent, signal);
     this.lists = new Map();
+    this.panelCache.clear();
     const storyId = Number(payload?.id ?? payload?.storyID ?? payload?.story?.id);
     if (!Number.isInteger(storyId) || storyId <= 0) {
       throw new Error('禅道未返回需求编号，请先在产品中核对提交结果');
@@ -650,6 +799,7 @@ class ZenTaoClient {
     catch (error) { writeError = error; }
     // Reconcile even an ambiguous POST. Never repeat a note on a timeout.
     this.lists = new Map();
+    this.panelCache.clear();
     const after = await this.getJson(path);
     const saved = after.bug ?? after;
     const action = recordHistory(after.actions ?? saved.actions)?.find(entry =>

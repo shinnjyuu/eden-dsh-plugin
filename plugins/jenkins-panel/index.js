@@ -60,6 +60,13 @@ export function apply(ctx) {
   const connections = createConnections(ctx.credentials);
   const receipts = new Map();
   const saving = new Set();
+  let browser;
+
+  function resetBrowser() {
+    browser?.controller.abort();
+    browser = undefined;
+  }
+  ctx.effect(() => resetBrowser, 'jenkins-panel: browse cache');
 
   async function current(args, signal) {
     const connection = await connections.get();
@@ -174,10 +181,22 @@ export function apply(ctx) {
   async function panelAction(action, args, signal) {
     if (action === 'connection') return connections.status();
     if (action === 'checkConnection') return checkConnection(signal);
-    if (action === 'saveConnection') return connections.save(args, signal);
+    if (action === 'saveConnection') {
+      const saved = await connections.save(args, signal);
+      resetBrowser();
+      return saved;
+    }
     if (action === 'status') return status(args, signal);
-    const { client } = await current(args, signal);
+    const { connection, client } = await current(args, signal);
     switch (action) {
+      case 'browse': {
+        if (browser?.connection !== connection) {
+          resetBrowser();
+          const controller = new AbortController();
+          browser = { connection, controller, client: new JenkinsClient(connection, controller.signal) };
+        }
+        return browser.client.browsePanel(args, signal);
+      }
       case 'inventory': return client.inventory(args);
       case 'pipeline': return client.pipeline(args.job);
       case 'list': return client.list(args);

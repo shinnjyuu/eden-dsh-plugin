@@ -13,6 +13,8 @@ window.__ModuleLoader__.load({
     const FILE_PREFIX = '/zentao-api/file/';
     const zh = {
       ...panel.words.zh,
+      'browse.limited': '搜索和计数基于每个产品最近读取的工单。选择单个产品并清空搜索可翻看更早的记录。',
+      'browse.failed': '部分产品读取失败。可刷新重试。',
       'panel': '禅道',
       // connection settings
       'settings.title': '连接禅道',
@@ -109,6 +111,8 @@ window.__ModuleLoader__.load({
 
     const en = {
       ...panel.words.en,
+      'browse.limited': 'Search and counts cover recent records from each product. Select one product and clear the search to browse older records.',
+      'browse.failed': 'Some products could not be loaded. Refresh to retry.',
       'panel': 'ZenTao',
       'settings.title': 'Connect to ZenTao',
       'settings.close': 'Close',
@@ -476,22 +480,31 @@ window.__ModuleLoader__.load({
       const [selectedProduct, setProduct] = React.useState('all');
       const [view, setView] = React.useState('assignedToMe');
       const [query, setQuery] = React.useState('');
-      const [offset, setOffset] = React.useState(0);
+      const [page, setPage] = React.useState(1);
+      const [catalog, setCatalog] = React.useState(null);
       const [selection, select] = React.useState(null);
       const [detailOpen, setDetailOpen] = React.useState(false);
       const listRef = React.useRef(null);
-      const change = setter => value => { setter(value); setOffset(0); select(null); setDetailOpen(false); };
-      const products = state.products ?? [];
+      const navigate = next => {
+        setPage(next);
+        select(null);
+        setDetailOpen(false);
+        if (listRef.current) listRef.current.scrollTop = 0;
+      };
+      const change = setter => value => { setter(value); navigate(1); };
+      const products = (catalog?.initial === state.products ? catalog?.products : state.products) ?? [];
       const productId = products.some(p => String(p.id) === selectedProduct) ? selectedProduct : 'all';
       const productName = row => row.productName || products.find(p => String(p.id) === String(row.product))?.name || String(row.product ?? '—');
-      const entity = kind === 'bug' ? 'bugs' : 'stories';
       const read = panel.useRead(api, kind === 'bug' ? 'productBugs' : 'productStories',
-        state.status === 'ready' ? { productId, view, query, offset } : null, revision);
+        state.status === 'ready' ? { productId, view, query, page } : null, revision, true);
       const data = read.value;
-      const rows = data?.[entity] ?? [];
+      React.useEffect(() => {
+        if (data?.products) setCatalog({ initial: state.products, products: data.products });
+      }, [data, state.products]);
+      const rows = data?.items ?? [];
       const current = rows.find(row => row.id === selection) ?? rows[0];
       return h('section', { className: 'eden-service-panel' },
-        h(panel.PanelHeader, { t, title: t('panel'), state, onConnect: connection.show, onRefresh: () => { refresh(); connection.check(); },
+        h(panel.PanelHeader, { t, title: t('panel'), state, onConnect: connection.show, onRefresh: () => { navigate(1); refresh(); },
           action: state.status === 'ready' && h(StoryRequest, { ctx, productId, products }),
           controls: h(React.Fragment, null, h('select', { value: productId, 'aria-label': '产品', onChange: e => change(setProduct)(e.target.value) },
             h('option', { value: 'all' }, '全部产品'), products.map(p => h('option', { key: p.id, value: p.id }, p.name))),
@@ -500,17 +513,18 @@ window.__ModuleLoader__.load({
         state.status === 'ready' && h(React.Fragment, null,
           h(panel.BrowseBar, { tabs, counts: data?.counts, view, setView: change(setView), query, setQuery: change(setQuery), placeholder: '搜索标题、编号或关键词...' }),
           h(panel.ReadState, { read }),
-          data && (data.failedProductIds.length || data.incompleteProductIds.length) > 0
-            ? h('p', { role: 'status', className: 'ep-notice' }, '部分产品未读全，计数仅含已读取的工单。') : null,
+          data?.failedProductIds.length > 0 && h('p', { role: 'status', className: 'ep-notice' }, t('browse.failed')),
+          data?.incompleteProductIds.length > 0 && h('p', { className: 'ep-notice' }, t('browse.limited')),
           h('div', { className: 'ep-split', 'data-detail-open': detailOpen },
-            h('div', { className: 'ep-list', ref: listRef }, rows.map(row =>
-              h('button', { type: 'button', className: 'ep-row', key: row.id, 'aria-pressed': current?.id === row.id, onClick: () => { select(row.id); setDetailOpen(true); } },
-                h('span', { className: 'ep-meta' }, h('code', null, '#' + row.id), productId === 'all' && h('span', { className: 'ep-pill' }, productName(row)), row.updated),
-                h('strong', null, row.title), h('span', { className: 'ep-meta' }, h('i', { className: 'ep-dot' }), h('span', null, statusLabel(t, row.status)),
-                  h('span', null, 'P' + (row.pri || '—')), row.severity && h('span', null, 'S' + row.severity), h('span', null, row.assignedTo || '未指派')))),
-              data && !rows.length && h(panel.EmptyState, { title: '没有匹配的工单' }),
-              offset > 0 && h('button', { className: 'ep-button', onClick: () => setOffset(offset - 200) }, '上一页'),
-              offset + rows.length < data?.total && h('button', { className: 'ep-button', onClick: () => setOffset(offset + 200) }, '下一页')),
+            h('div', { className: 'ep-list-pane' },
+              h('div', { className: 'ep-list', ref: listRef }, rows.map(row =>
+                h('button', { type: 'button', className: 'ep-row', key: row.id, 'aria-pressed': current?.id === row.id, onClick: () => { select(row.id); setDetailOpen(true); } },
+                  h('span', { className: 'ep-meta' }, h('code', null, '#' + row.id), productId === 'all' && h('span', { className: 'ep-pill' }, productName(row)), row.updated),
+                  h('strong', null, row.title), h('span', { className: 'ep-meta' }, h('i', { className: 'ep-dot' }), h('span', null, statusLabel(t, row.status)),
+                    h('span', null, 'P' + (row.pri || '—')), row.severity && h('span', null, 'S' + row.severity), h('span', null, row.assignedTo || '未指派')))),
+                data && !rows.length && h(panel.EmptyState, { title: '没有匹配的工单' })),
+              h(panel.Pagination, { t, page: data?.page ?? page, totalPages: data?.totalPages, total: data?.total,
+                pageSize: data?.pageSize, hasMore: data?.hasMore, loading: read.loading, onChange: navigate })),
             h('article', { className: 'ep-detail' }, h(panel.BackToList, { t, open: detailOpen, onBack: () => setDetailOpen(false), listRef }),
               current && h(Detail, { key: kind + current.id, ctx, t, kind, item: current, product: productName(current), baseURL: state.connection.baseURL, revision })))),
         connection.open && h(ConnectionDialog, { t, status: state.connection, needsAuth: state.status === 'needs-auth', message: state.message,

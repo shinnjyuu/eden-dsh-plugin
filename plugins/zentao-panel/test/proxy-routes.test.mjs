@@ -193,6 +193,86 @@ test('saving a validated ZenTao connection preserves the old settings if persist
   assert.equal(stored.password, config.password);
 });
 
+test('single-product panel sends one native page with the correct ZenTao view', async t => {
+  const upstream = t.mock.method(ZenTaoClient.prototype, 'getJson', async path => {
+    const url = new URL(path, config.baseURL);
+    const isBug = url.pathname === '/products/4/bugs';
+    assert.equal(url.pathname, '/products/4/' + (isBug ? 'bugs' : 'stories'));
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      browseType: isBug ? 'assigntome' : 'openedbyme', orderBy: 'id_desc', page: '2', limit: '20', pageID: '2', recPerPage: '20',
+    });
+    return { [isBug ? 'bugs' : 'stories']: [{ id: 7, title: 'Fixture' }], pager: { recTotal: '21' } };
+  });
+  const route = registerRoutes().get('/zentao-api');
+  for (const [action, view] of [['productBugs', 'assignedToMe'], ['productStories', 'openedByMe']]) {
+    const data = JSON.parse((await request(route, owner, { body: { action, args: { productId: '4', page: 2, view } } })).content);
+    assert.equal(data.ok, true, data.message);
+    assert.deepEqual([data.page, data.pageSize, data.total, data.totalPages, data.hasMore], [2, 20, 21, 2, false]);
+    assert.deepEqual(data.items.map(item => item.id), [7]);
+  }
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
+test('all-product panel fetches one bounded page per product and coalesces filters until refresh or expiry', async t => {
+  let now = 10_000;
+  t.mock.method(Date, 'now', () => now);
+  let directoryReads = 0;
+  let reads = 0;
+  let inFlight = 0;
+  let concurrent = 0;
+  t.mock.method(ZenTaoClient.prototype, 'getJson', async path => {
+    const url = new URL(path, config.baseURL);
+    if (url.pathname === '/products') {
+      directoryReads += 1;
+      return { products: Array.from({ length: 7 }, (_, i) => ({ id: i + 1, name: 'Product ' + (i + 1) })) };
+    }
+    const product = Number(url.pathname.match(/^\/products\/(\d+)\/bugs$/)?.[1]);
+    assert.equal(url.searchParams.get('page'), '1');
+    assert.equal(url.searchParams.get('limit'), '60');
+    assert.equal(url.searchParams.get('browseType'), 'all');
+    concurrent = Math.max(concurrent, ++inFlight);
+    reads += 1;
+    await Promise.resolve();
+    inFlight -= 1;
+    return { total: 200, bugs: Array.from({ length: 60 }, (_, i) => ({
+      id: product * 100 - i, title: 'Fixture ' + product, assignedTo: i % 2 ? config.account : 'other', status: 'active',
+    })) };
+  });
+  const route = registerRoutes().get('/zentao-api');
+  const read = async (args = {}, action = 'productBugs') => JSON.parse((await request(route, owner, { body: { action, args } })).content);
+  assert.equal((await read({}, 'checkConnection')).state.status, 'ready');
+  const [first, second, search] = await Promise.all([
+    read({ view: 'all' }), read({ view: 'all', page: 2 }), read({ view: 'assignedToMe', query: 'fixture 7' }),
+  ]);
+  assert.deepEqual([first.page, first.items.length, first.total, first.totalPages, first.hasMore], [1, 20, 420, 21, true]);
+  assert.deepEqual([first.items[0].id, second.items[0].id, search.items[0].id, search.total], [700, 680, 699, 30]);
+  assert.deepEqual(first.incompleteProductIds.sort(), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual([directoryReads, reads, concurrent], [1, 7, 5]);
+  assert.equal((await read({ refresh: true })).products.length, 7);
+  assert.deepEqual([directoryReads, reads], [2, 14]);
+  now += 30_001;
+  assert.equal((await read({ view: 'all' })).total, 420);
+  assert.deepEqual([directoryReads, reads], [3, 21]);
+  const saved = await read({ ...config, password: 'different-fixture' }, 'saveConnection');
+  assert.equal(saved.ok, true, saved.message);
+  assert.equal((await read({ view: 'all' })).total, 420);
+  assert.deepEqual([directoryReads, reads], [4, 28]);
+});
+
+test('single-product pagination handles a full final page when ZenTao omits totals', async t => {
+  const upstream = t.mock.method(ZenTaoClient.prototype, 'getJson', async path => {
+    const page = new URL(path, config.baseURL).searchParams.get('page');
+    return { bugs: page === '1' ? Array.from({ length: 20 }, (_, i) => ({ id: 20 - i })) : [] };
+  });
+  const api = new ZenTaoClient();
+  api.configure(config);
+  const first = await api.browseItems('bugs', { productId: 4 });
+  assert.deepEqual([first.total, first.totalPages, first.hasMore], [null, null, true]);
+  const last = await api.browseItems('bugs', { productId: 4, page: 2 });
+  assert.deepEqual([last.page, last.items.length, last.total, last.totalPages, last.hasMore], [1, 20, 20, 1, false]);
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
 test('owner can preview an octet-stream image through the authenticated proxy', async (t) => {
   t.mock.method(ZenTaoClient.prototype, 'fileMeta', async () => ({ extension: '.PNG' }));
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQeUAAAAASUVORK5CYII=', 'base64');

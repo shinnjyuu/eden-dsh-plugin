@@ -2,6 +2,7 @@
   --ep-bg: var(--dsw-alias-bg-base, #fff);
   --ep-subtle: var(--dsw-alias-bg-layer-2, #f8f8f9);
   --ep-line: var(--dsw-alias-border-l1, #ebebee);
+  --ep-border: var(--ep-line);
   --ep-ink: var(--dsw-alias-label-primary, #18181b);
   --ep-secondary: var(--dsw-alias-label-secondary, #52525b);
   color: var(--ep-ink);
@@ -36,7 +37,14 @@
 .ep-subbar input { width: min(220px,100%); }
 .ep-split, .ep-week { display: grid; grid-template-columns: minmax(200px, min(37%,380px)) minmax(0,1fr); flex: 1; min-height: 0; }
 .ep-week { grid-template-columns: minmax(180px,min(35%,300px)) minmax(0,1fr); }
-.ep-list, .ep-stats { border-right: 1px solid var(--ep-line); overflow: auto; }
+.ep-list-pane { display: grid; grid-template-rows: minmax(0,1fr) auto; min-width: 0; min-height: 0; }
+.ep-list-pane, .ep-stats { border-inline-end: 1px solid var(--ep-line); }
+.ep-list, .ep-stats { overflow: auto; }
+.ep-pager { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 38px;
+  padding: 4px 6px; border-top: 1px solid var(--ep-border); color: var(--ep-secondary); font-size: 12px; }
+.ep-pager span { text-align: center; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.ep-pager .ep-button { flex: none; height: 26px; padding-inline: 5px; }
+.ep-pager .ep-button[aria-disabled=true] { opacity: .5; cursor: default; background: var(--ep-bg); }
 .ep-row { display: grid; gap: 5px; width: 100%; padding: 11px 18px; background: transparent; color: inherit; font: inherit;
   text-align: start; cursor: pointer; border: 0; border-bottom: 1px solid var(--ep-line); overflow-wrap: anywhere; }
 .ep-row:hover, .ep-row[aria-pressed=true] { background: var(--ep-subtle); }
@@ -71,7 +79,8 @@
   .ep-head, .ep-subbar { padding-inline: 10px; gap: 4px; }
   .ep-subbar input { margin-block: 4px; }
   .ep-split { grid-template-columns: 1fr; }
-  .ep-split[data-detail-open=true] .ep-list, .ep-split[data-detail-open=false] .ep-detail { display: none; }
+  .ep-list-pane { border-inline-end: 0; }
+  .ep-split[data-detail-open=true] .ep-list-pane, .ep-split[data-detail-open=false] .ep-detail { display: none; }
   .ep-split .eden-service-back { display: inline-flex; margin-bottom: 8px; }
   .ep-week { display: block; overflow: auto; }
   .ep-stats { border: 0; border-bottom: 1px solid var(--ep-line); }
