@@ -17,7 +17,7 @@ for (const plugin of ['zentao-panel', 'jenkins-panel', 'dev-zhoubao']) {
   const registered = [];
   apply({
     effect: install => install(),
-    webServer: { register() {} }, skills: { register() {} }, credentials: { readRecord() {} },
+    webServer: { register() {} }, skills: { register() {} }, credentials: { readRecord() {} }, approval: { request() {} },
     tools: { register(tool) { registered.push(tool); } },
   }, Config?.['~standard'].validate({}).value);
   assert.ok(registered.length, plugin);

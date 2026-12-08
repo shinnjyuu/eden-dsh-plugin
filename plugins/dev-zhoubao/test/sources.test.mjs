@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, parse } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createConnections, windowsCredentialProtection } from '../connection.js';
-import { originPath } from '../local-git.js';
+import { browseDirectories, originPath, scanLocalRoots } from '../local-git.js';
 import { exec, host, memoryStore } from './host.mjs';
 
 const run = promisify(execFile);
@@ -19,17 +19,183 @@ const fixtureProtection = {
   open: text => Buffer.from(text, 'base64').toString('utf8'),
 };
 
-function serverFixture(t) {
+function serverFixture(t, approval) {
   // Exercise the normal proxy and tool entry points on non-Windows CI as well.
   // The separate proxy suite exercises Windows DPAPI itself.
   for (const key of ['seal', 'open']) t.mock.method(windowsCredentialProtection, key, fixtureProtection[key]);
-  const server = host(memoryStore());
-  return { ...server, async call(action, args) {
+  const credentials = memoryStore();
+  const server = host(credentials, approval);
+  return { ...server, credentials, async call(action, args) {
     const result = await server.request(action, args);
     assert.equal(result.ok, true, result.message);
     return result.value;
   } };
 }
+
+async function tempDirectory(t) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dev-zhoubao-')));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  return root;
+}
+
+async function fixtureRepo(folder, origin, email) {
+  await mkdir(folder, { recursive: true });
+  const git = (...args) => run('git', args, { cwd: folder, timeout: 15000, windowsHide: true });
+  await git('init', '-q');
+  if (origin) await git('remote', 'add', 'origin', origin);
+  if (email) await git('config', 'user.email', email);
+  return git;
+}
+
+test('the owner can browse directories, navigate ancestors, and identify Git markers', async t => {
+  const root = await tempDirectory(t);
+  await mkdir(join(root, 'zeta', '.git'), { recursive: true });
+  await mkdir(join(root, 'Beta'));
+  await mkdir(join(root, 'alpha'));
+  await writeFile(join(root, 'alpha', '.git'), 'gitdir: ../zeta/.git/worktrees/alpha');
+  await mkdir(join(root, '.hidden', 'explicit'), { recursive: true });
+  await writeFile(join(root, 'file.txt'), 'not a directory');
+  const server = serverFixture(t);
+  const view = await server.call('browseDirectories', { path: root });
+  assert.equal(view.current, root);
+  assert.equal(view.parent, dirname(root));
+  assert.deepEqual(view.breadcrumbs.slice(-2).map(item => item.path), [view.parent, root]);
+  assert.deepEqual(view.entries, [
+    { name: 'alpha', path: join(root, 'alpha'), isGitRepo: true },
+    { name: 'Beta', path: join(root, 'Beta'), isGitRepo: false },
+    { name: 'zeta', path: join(root, 'zeta'), isGitRepo: true },
+  ]);
+  const drive = parse(root).root;
+  assert.ok(view.roots.some(item => item.path.toLowerCase() === drive.toLowerCase()));
+  const atRoot = await browseDirectories(drive);
+  assert.equal(atRoot.parent, null);
+  assert.deepEqual(atRoot.breadcrumbs, [{ label: drive, path: drive }]);
+  assert.equal((await browseDirectories()).current.toLowerCase(), homedir().toLowerCase());
+  assert.deepEqual((await browseDirectories(join(root, '.hidden'))).entries.map(row => row.name), ['explicit']);
+  for (const path of [join(root, 'missing'), join(root, 'file.txt'), 123]) {
+    assert.equal((await server.request('browseDirectories', { path })).status, 400);
+  }
+  assert.equal((await server.request('browseDirectories', { path: root }, { principal: { kind: 'guest' } })).status, 403);
+  await assert.rejects(browseDirectories(root, AbortSignal.abort()), { name: 'AbortError' });
+  assert.deepEqual(await server.call('list', { includePathStyle: true }), {
+    sources: [], windowsPaths: process.platform === 'win32',
+  });
+});
+
+test('read-only local scanning lists repos, worktrees, providers and email suggestions', async t => {
+  const root = await tempDirectory(t);
+  const gitHub = join(root, 'team', 'github');
+  const gitLab = join(root, 'gitlab');
+  const worktree = join(root, 'team', 'worktree');
+  const git = await fixtureRepo(gitHub, 'https://fixture:do-not-return@github.com/team/web.git', 'Dev@example.org');
+  await git('-c', 'user.name=Fixture', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'Fixture');
+  await git('worktree', 'add', '--detach', worktree, 'HEAD');
+  await fixtureRepo(gitLab, 'git@gitlab.example.org:team/api.git', 'dev@example.org');
+  await fixtureRepo(join(root, '.hidden'), 'https://gitea.com/team/hidden', 'hidden@example.org');
+  const server = serverFixture(t);
+  const result = await server.tools.get('zhoubao_scan_local').execute({ paths: [root, gitHub], maxDepth: 2 }, exec());
+  assert.deepEqual(result.repositories, [
+    { repoPath: 'team/api', folder: gitLab, inferredProvider: 'gitlab', gitEmail: 'dev@example.org' },
+    { repoPath: 'team/web', folder: gitHub, inferredProvider: 'github', gitEmail: 'Dev@example.org' },
+    { repoPath: 'team/web', folder: worktree, inferredProvider: 'github', gitEmail: 'Dev@example.org' },
+  ]);
+  assert.deepEqual(result.suggestedRoots, [root, dirname(gitHub)]);
+  assert.deepEqual(result.detectedEmails, ['dev@example.org']);
+  assert.deepEqual(result.scannedPaths, [root, gitHub]);
+  assert.deepEqual(result.warnings, []);
+  assert.doesNotMatch(JSON.stringify(result), /do-not-return/u);
+  assert.equal(server.credentials.stored, undefined);
+  const shallow = await scanLocalRoots([root, join(root, 'missing')], -1);
+  assert.deepEqual(shallow.repositories.map(row => row.folder), [gitLab]);
+  assert.deepEqual(shallow.scannedPaths, [root]);
+  assert.equal(shallow.warnings.length, 1);
+  await assert.rejects(scanLocalRoots([root], 2, AbortSignal.abort()), { name: 'AbortError' });
+});
+
+test('confirming local source configuration persists it and invalidates the collection cache', async t => {
+  const root = await tempDirectory(t);
+  await fixtureRepo(join(root, 'example'), 'ssh://git@gitea.example.org/team/example.git', 'dev@example.org');
+  const approvals = [];
+  const server = serverFixture(t, { request: async request => {
+    approvals.push(request);
+    if (approvals.length === 1) assert.deepEqual(await server.call('list'), []);
+    return 'allowed-once';
+  } });
+  const tool = server.tools.get('zhoubao_configure_local_source');
+  const execution = { ...exec(), rootCallId: 'root-call' };
+  assert.equal(tool.isConcurrencySafe(), false);
+  const result = await tool.execute({ name: 'Project folders', localPaths: [root, join(root, '.')], commitEmails: ['dev@example.org'] }, execution);
+  assert.equal(result.ok, true);
+  assert.equal(result.discoveredRepoCount, 1);
+  assert.equal(result.source.provider, 'local');
+  assert.equal(result.source.hasSecret, false);
+  assert.deepEqual(result.source.localPaths, [root]);
+  assert.deepEqual(await server.call('list'), [JSON.parse(JSON.stringify(result.source))]);
+  assert.equal(approvals.length, 1);
+  assert.equal(approvals[0].toolName, tool.name);
+  assert.equal(approvals[0].callId, execution.rootCallId);
+  assert.equal(approvals[0].signal, execution.signal);
+  assert.match(approvals[0].displayReason.zh, /Project folders.*扫描深度 2.*发现 1 个 Git 仓库.*dev@example.org/su);
+  assert.match(approvals[0].displayReason.en, /Scan depth 2.*1 Git repositories found/u);
+  const restarted = host(server.credentials);
+  assert.equal((await restarted.request('get', { id: result.source.id })).value.name, 'Project folders');
+
+  assert.equal((await server.call('collect', range)).repositoriesChecked, 1);
+  await fixtureRepo(join(root, 'new'), '', 'dev@example.org');
+  assert.equal((await server.call('collect', range)).repositoriesChecked, 1);
+  const updated = await tool.execute({ id: result.source.id, name: 'Updated', localPaths: [root] }, exec());
+  assert.equal(updated.source.id, result.source.id);
+  assert.deepEqual(updated.source.commitEmails, ['dev@example.org']);
+  assert.equal(updated.discoveredRepoCount, 2);
+  assert.equal((await server.call('collect', range)).repositoriesChecked, 2);
+});
+
+test('declined and invalid local source configurations leave storage untouched', async t => {
+  const root = await tempDirectory(t);
+  let approvals = 0;
+  const server = serverFixture(t, { request: async () => { approvals++; return 'denied'; } });
+  const tool = server.tools.get('zhoubao_configure_local_source');
+  assert.deepEqual(await tool.execute({ name: 'Declined', localPaths: [root] }, exec()), { ok: false, cancelled: true });
+  for (const args of [
+    { name: 'Missing directory', localPaths: [root, join(root, 'missing')] },
+    { name: 'Empty selection', localPaths: [] },
+    { name: '  ', localPaths: [root] },
+  ]) {
+    await assert.rejects(tool.execute(args, exec()), { code: 'bad-request' });
+  }
+  assert.equal(approvals, 1);
+  assert.equal(server.credentials.stored, undefined);
+  assert.deepEqual(await server.call('list'), []);
+});
+
+test('a pending approval cannot replace a source edited during review', async t => {
+  const root = await tempDirectory(t);
+  let source;
+  const server = serverFixture(t, { request: async () => {
+    await server.call('saveSource', { id: source.id, name: 'Edited in panel' });
+    return 'allowed-once';
+  } });
+  source = await server.call('saveSource', { provider: 'local', name: 'Original', localPaths: [root] });
+  await assert.rejects(server.tools.get('zhoubao_configure_local_source').execute({
+    id: source.id, name: 'Pending edit', localPaths: [root],
+  }, exec()), { code: 'changed' });
+  assert.equal((await server.call('get', { id: source.id })).name, 'Edited in panel');
+});
+
+test('a POSIX host restores a local source without Windows credential protection', { skip: process.platform === 'win32' }, async t => {
+  const root = await tempDirectory(t);
+  const localPaths = [join(root, 'Cases'), join(root, 'cases')];
+  // macOS commonly uses a case-insensitive volume, so one directory can satisfy both paths.
+  for (const path of localPaths) await mkdir(path, { recursive: true });
+  const credentials = memoryStore();
+  const server = host(credentials, { request: async () => 'allowed-once' });
+  const { source } = await server.tools.get('zhoubao_configure_local_source').execute({
+    name: 'Local', localPaths,
+  }, exec());
+  assert.deepEqual(source.localPaths, localPaths);
+  assert.equal(credentials.stored.payload.format, 'dev-zhoubao.sources.local.v1');
+  assert.deepEqual((await host(credentials).request('get', { id: source.id })).value.localPaths, localPaths);
+});
 
 test('legacy OAuth migrates at first read, rotates once under concurrent requests, and stays deleted', async () => {
   const credentials = memoryStore();

@@ -6,7 +6,7 @@ import { apply } from '../index.js';
 export const owner = { principal: { kind: 'owner' } };
 export const exec = () => ({ agent: { session: { id: 'fixture' } }, callId: randomUUID(), signal: new AbortController().signal });
 
-export function host(credentials) {
+export function host(credentials, approval = { request: async () => 'denied' }) {
   const tools = new Map();
   const commands = new Map();
   const sections = [];
@@ -24,6 +24,7 @@ export function host(credentials) {
     }),
     skills: { register(skill) { sections.push(skill); } },
     credentials,
+    approval,
     webServer: {
       register(value) {
         route = value;

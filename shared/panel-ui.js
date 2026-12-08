@@ -439,7 +439,8 @@ function createPanelUI(React, primitives, iconPath) {
     }, state.message || (failed ? t('service.unreachable') : connectHint));
   }
 
-  function ConnectionForm({ title, closeLabel, cancelLabel, saveLabel, savingLabel, onClose, onSave, onSaved, children, disabled = false, message }) {
+  function ConnectionForm({ title, closeLabel, cancelLabel, saveLabel, savingLabel, onClose, onSave, onSaved,
+    children, disabled = false, message, className, contentClassName }) {
     const formId = React.useId();
     const operation = React.useRef(null);
     const [busy, setBusy] = React.useState(false);
@@ -464,7 +465,8 @@ function createPanelUI(React, primitives, iconPath) {
       }
     }
     return h(Modal, {
-      open: true, title, closeLabel, onClose: close, className: 'eden-service-dialog',
+      open: true, title, closeLabel, onClose: close,
+      className: className ? 'eden-service-dialog ' + className : 'eden-service-dialog', contentClassName,
       footer: h(React.Fragment, null,
         h(Button, { variant: 'outline', onClick: close, disabled: busy }, cancelLabel),
         h(Button, { type: 'submit', form: formId, disabled: disabled || busy }, busy ? savingLabel : saveLabel)),

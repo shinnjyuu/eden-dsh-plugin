@@ -16,7 +16,11 @@ window.__ModuleLoader__.load({
       enable: '启用', disable: '停用', enabled: '已启用', disabled: '已停用', local: '本机', provider: '仓库类型', name: '名称',
       address: '平台地址', account: 'GitLab 账号', auth: '认证方式', password: '密码', token: '访问令牌',
       keep: '留空保留已保存的凭据', insecure: '这是可信内网，允许用 HTTP 传输密码',
-      paths: '本机目录（每行一个绝对路径）', depth: '扫描深度（1–4 层）', emails: '提交邮箱（可选，逗号分隔）',
+      paths: '本机目录', chooseFolders: '选择文件夹', pastePaths: '手动粘贴', pasteLabel: '每行粘贴一个绝对路径',
+      addPaths: '添加目录', removePath: '移除', removeFolder: '移除 {path}', roots: '位置', breadcrumbs: '当前路径',
+      parent: '上级目录', enter: '进入', enterFolder: '进入 {name}', selectCurrent: '选择当前目录',
+      selectedFolders: '已选 {n} 个目录', addSelected: '添加已选', loadingFolders: '正在读取目录…', noFolders: '此目录没有可浏览的子目录',
+      scanWithAI: '让 AI 帮我扫描配置', depth: '扫描深度（1–4 层）', emails: '提交邮箱（可选，逗号分隔）',
       repos: '限定仓库（可选，每行一个 owner/repo）', repoLocal: '限定仓库（可选，每行一个仓库名或 owner/repo）',
       localHint: '留空时使用每个仓库的 git config user.email。', remoteHint: '留空时使用平台账号的提交身份。',
       noSources: '尚未配置仓库源', allOff: '所有仓库源均已停用', refresh: '刷新提交', discuss: '去对话生成周报',
@@ -27,7 +31,12 @@ window.__ModuleLoader__.load({
       saving: 'Verifying…', enable: 'Enable', disable: 'Disable', enabled: 'Enabled', disabled: 'Disabled', local: 'Local',
       provider: 'Source type', name: 'Name', address: 'Platform URL', account: 'GitLab account', auth: 'Authentication',
       password: 'Password', token: 'Access token', keep: 'Leave blank to keep the saved credential',
-      insecure: 'Trusted intranet — allow sending the password over HTTP', paths: 'Local directories (one absolute path per line)',
+      insecure: 'Trusted intranet — allow sending the password over HTTP', paths: 'Local directories',
+      chooseFolders: 'Choose folders', pastePaths: 'Paste paths', pasteLabel: 'Paste one absolute path per line',
+      addPaths: 'Add paths', removePath: 'Remove', removeFolder: 'Remove {path}', roots: 'Locations', breadcrumbs: 'Current path',
+      parent: 'Up one level', enter: 'Open', enterFolder: 'Open {name}', selectCurrent: 'Select current folder',
+      selectedFolders: '{n} folders selected', addSelected: 'Add selected', loadingFolders: 'Reading folders…', noFolders: 'No browsable subfolders',
+      scanWithAI: 'Scan and configure with AI',
       depth: 'Scan depth (1–4 levels)', emails: 'Commit emails (optional, comma-separated)',
       repos: 'Limit repositories (optional, one owner/repo per line)', repoLocal: 'Limit repositories (optional, one name or owner/repo per line)',
       localHint: 'Defaults to git config user.email in each repository.', remoteHint: 'Defaults to your platform identity.',
@@ -53,14 +62,132 @@ window.__ModuleLoader__.load({
     }
 
     const providerName = (value, t) => value === 'local' ? t('local') : platforms[value][0];
-    function SourceForm({ t, source, onBack, onSaved }) {
+    const scanPrompt = '请使用 zhoubao_scan_local 帮我扫描本机 Git 仓库目录，并协助用 zhoubao_configure_local_source 配置周报的本机仓库源。';
+
+    function directoryKey(path, windowsPaths) {
+      const windows = windowsPaths ?? /^(?:[a-z]:[\\/]|\\\\)/iu.test(path);
+      return windows ? path.replace(/[\\/]+/gu, '\\').replace(/\\$/u, '').toLowerCase() : path;
+    }
+
+    function uniqueDirectories(paths, keyOf) {
+      const entries = new Map();
+      for (const path of paths) {
+        const key = keyOf(path);
+        if (!entries.has(key)) entries.set(key, path);
+      }
+      return [...entries.values()];
+    }
+
+    function FolderPickerModal({ t, keyOf, onClose, onAdd }) {
+      const [path, navigate] = React.useState(undefined);
+      const [revision, retry] = React.useReducer(n => n + 1, 0);
+      const [selected, setSelected] = React.useState(() => new Map());
+      const [lastView, setLastView] = React.useState(null);
+      const read = panel.useRead(api, 'browseDirectories', { path }, revision);
+      React.useEffect(() => { if (read.value) setLastView(read.value); }, [read.value]);
+      const view = read.value ?? lastView;
+      const location = React.useRef(null);
+      const breadcrumbs = React.useRef(null);
+      const current = read.value?.current;
+      React.useLayoutEffect(() => {
+        if (current && breadcrumbs.current) breadcrumbs.current.scrollLeft = breadcrumbs.current.scrollWidth;
+      }, [current]);
+
+      function go(next) {
+        location.current?.focus();
+        navigate(next);
+      }
+      function toggle(folder, checked) {
+        setSelected(previous => {
+          const next = new Map(previous);
+          if (checked) next.set(keyOf(folder), folder);
+          else next.delete(keyOf(folder));
+          return next;
+        });
+      }
+      const button = (label, onClick, extra) => h(primitives.Button, { type: 'button', variant: 'ghost', size: 'sm', onClick, ...extra }, label);
+      const checkbox = (folder, label) => h('input', { type: 'checkbox', className: 'dz-folder-check',
+        'aria-label': label, checked: selected.has(keyOf(folder)), onChange: e => toggle(folder, e.target.checked) });
+      return h(panel.Modal, { open: true, title: t('chooseFolders'), closeLabel: t('close'), onClose,
+        className: 'dz-folder-picker', contentClassName: 'dz-dialog-scroll', backdropBlur: false,
+        footer: h('div', { className: 'dz-folder-footer' },
+          h('span', { role: 'status' }, t('selectedFolders', { n: selected.size })),
+          button(t('cancel'), onClose, { variant: 'outline' }),
+          button(t('addSelected'), () => onAdd([...selected.values()]), { variant: 'primary', disabled: !selected.size })) },
+        h('div', { className: 'dz-folder-browser' },
+          view && h('nav', { className: 'dz-folder-roots', 'aria-label': t('roots') },
+            view.roots.map(root => button(root.label, () => go(root.path), {
+              key: root.path, title: root.path, variant: 'outline', 'aria-pressed': keyOf(root.path) === keyOf(view.current),
+            }))),
+          h('div', { className: 'dz-folder-location', ref: location, tabIndex: -1, 'aria-label': t('breadcrumbs') },
+            view && h(React.Fragment, null,
+              h('nav', { className: 'dz-folder-breadcrumbs', 'aria-label': t('breadcrumbs'), ref: breadcrumbs },
+                view.breadcrumbs.map(({ path: crumb, label }, index) =>
+                  h(React.Fragment, { key: crumb },
+                    index > 0 && h('span', { 'aria-hidden': true }, '›'),
+                    button(label, () => go(crumb), { title: crumb, 'aria-current': crumb === view.current ? 'location' : undefined })))),
+              button(t('parent'), () => go(view.parent), { disabled: !view.parent })),
+          ),
+          read.value && h('label', { className: 'dz-folder-current' },
+            checkbox(read.value.current, t('selectCurrent')), t('selectCurrent')),
+          read.loading && h('p', { role: 'status', className: 'dz-folder-message' }, t('loadingFolders')),
+          read.error && h('div', { className: 'dz-folder-error' },
+            h('p', { role: 'alert', className: 'dz-folder-message' }, read.error),
+            button(t('service.retry'), retry, { variant: 'outline' })),
+          read.value && (read.value.entries.length
+            ? h('ul', { className: 'dz-folder-list', key: read.value.current }, read.value.entries.map(entry =>
+              h('li', { key: entry.path, className: 'dz-folder-row', onDoubleClick: () => go(entry.path) },
+                h('div', { className: 'dz-folder-entry' },
+                  h('span', { onDoubleClick: e => e.stopPropagation() }, checkbox(entry.path, entry.name)),
+                  h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+                    strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                    h('path', { d: 'M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z' })),
+                  h('span', { className: 'dz-folder-name', title: entry.name }, entry.name)),
+                entry.isGitRepo && h('span', { className: 'dz-badge' }, 'Git'),
+                button(t('enter'), () => go(entry.path), { 'aria-label': t('enterFolder', { name: entry.name }) }))))
+            : h('p', { className: 'dz-folder-message' }, t('noFolders')))));
+    }
+
+    function LocalDirectories({ t, paths, onChange, keyOf, busy, draft, onDraft, onPaste }) {
+      const [picker, setPicker] = React.useState(false);
+      const [manual, setManual] = React.useState(false);
+      const labelId = React.useId();
+      const pasteId = React.useId();
+      const add = added => onChange(uniqueDirectories([...paths, ...added], keyOf));
+      return h('section', { className: 'dz-local-paths', 'aria-labelledby': labelId },
+        h('span', { id: labelId, className: 'dz-local-label' }, t('paths')),
+        h('div', { className: 'dz-local-actions' },
+          h(primitives.Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy, onClick: () => setPicker(true) }, t('chooseFolders')),
+          h(primitives.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy,
+            'aria-expanded': manual, 'aria-controls': pasteId, onClick: () => setManual(!manual) }, t('pastePaths'))),
+        h('div', { id: pasteId, className: 'dz-path-paste', hidden: !manual },
+          manual && h(React.Fragment, null,
+            h('label', null, h('span', null, t('pasteLabel')), h(panel.Field, { as: 'textarea', rows: 3,
+              disabled: busy, value: draft, onChange: e => onDraft(e.target.value) })),
+            h(primitives.Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy || !draft.trim(),
+              onClick: onPaste }, t('addPaths')))),
+        paths.length > 0 && h('ul', { className: 'dz-selected-paths' }, paths.map(path =>
+          h('li', { key: keyOf(path) },
+            h('span', null, path),
+            h(primitives.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy,
+              'aria-label': t('removeFolder', { path }), onClick: () => onChange(paths.filter(item => keyOf(item) !== keyOf(path))) },
+            t('removePath'))))),
+        picker && h(FolderPickerModal, { t, keyOf, onClose: () => setPicker(false),
+          onAdd: selected => { add(selected); setPicker(false); } }));
+    }
+
+    function SourceForm({ t, source, windowsPaths, onBack, onSaved }) {
+      const keyOf = path => directoryKey(path, windowsPaths);
+      const [pathDraft, setPathDraft] = React.useState('');
       const [form, setForm] = React.useState(() => ({
         provider: source?.provider ?? 'local', name: source?.name ?? '', baseURL: source?.baseURL ?? '',
         account: source?.account ?? '', authMode: source?.authMode ?? 'oauth', secret: '', allowInsecure: false,
-        localPaths: source?.localPaths.join('\n') ?? '', maxDepth: source?.maxDepth ?? 2,
+        localPaths: uniqueDirectories(source?.localPaths ?? [], keyOf), maxDepth: source?.maxDepth ?? 2,
         commitEmails: source?.commitEmails.join(', ') ?? '', repos: source?.repos.join('\n') ?? '',
       }));
       const set = (key, value) => setForm(prev => ({ ...prev, [key]: value }));
+      const pastedPaths = pathDraft.split(/\r?\n/u).map(path => path.trim()).filter(Boolean);
+      const localPaths = uniqueDirectories([...form.localPaths, ...pastedPaths], keyOf);
       const local = form.provider === 'local';
       const oauth = form.provider === 'gitlab' && form.authMode === 'oauth';
       const canKeep = source?.hasSecret && source.provider === form.provider && source.baseURL === form.baseURL
@@ -68,10 +195,11 @@ window.__ModuleLoader__.load({
       const insecure = oauth && form.secret && /^http:/iu.test(form.baseURL);
       return h(panel.ConnectionForm, {
         title: t(source ? 'edit' : 'add'), closeLabel: t('close'), cancelLabel: t('cancel'), saveLabel: t('save'),
+        className: 'dz-source-dialog', contentClassName: 'dz-dialog-scroll',
         savingLabel: t('saving'), onClose: onBack, onSaved,
-        disabled: local ? !form.localPaths.trim() : (!form.baseURL.trim() || (oauth && !form.account.trim()) ||
+        disabled: local ? !localPaths.length : (!form.baseURL.trim() || (oauth && !form.account.trim()) ||
           (!form.secret && !canKeep) || (insecure && !form.allowInsecure)),
-        onSave: signal => api('saveSource', { ...form, id: source?.id, authMode: oauth ? 'oauth' : 'pat' }, signal),
+        onSave: signal => api('saveSource', { ...form, localPaths, id: source?.id, authMode: oauth ? 'oauth' : 'pat' }, signal),
       }, busy => {
         function field(key, label, extra = {}, hint) {
           return h('label', null, h('span', null, t(label)), h(panel.Field, { name: key, disabled: busy,
@@ -84,9 +212,8 @@ window.__ModuleLoader__.load({
               setForm(prev => ({ ...prev, provider, baseURL: platforms[provider][1], account: '', secret: '', allowInsecure: false }));
             } }, Object.keys(platforms).map(p => h('option', { key: p, value: p }, providerName(p, t))))),
           field('name', 'name', { placeholder: providerName(form.provider, t) }),
-          local ? h(React.Fragment, null,
-            field('localPaths', 'paths', { as: 'textarea', rows: 3, required: true }),
-            field('maxDepth', 'depth', { type: 'number', min: 1, max: 4, required: true }))
+          local ? h(LocalDirectories, { t, paths: form.localPaths, onChange: paths => set('localPaths', paths), keyOf, busy,
+              draft: pathDraft, onDraft: setPathDraft, onPaste: () => { set('localPaths', localPaths); setPathDraft(''); } })
             : h(React.Fragment, null,
               field('baseURL', 'address', { type: 'url', required: true }),
               form.provider === 'gitlab' && h('label', null, h('span', null, t('auth')), h(panel.Field, { as: 'select',
@@ -96,13 +223,13 @@ window.__ModuleLoader__.load({
               field('secret', oauth ? 'password' : 'token', { type: 'password', required: !canKeep,
                 autoComplete: 'new-password', placeholder: canKeep ? t('keep') : '' }),
               insecure ? h('label', null, h('input', { type: 'checkbox', disabled: busy, checked: form.allowInsecure,
-                onChange: e => set('allowInsecure', e.target.checked) }), t('insecure')) : null),
-          field('commitEmails', 'emails', {}, local ? 'localHint' : 'remoteHint'),
-          field('repos', local ? 'repoLocal' : 'repos', { as: 'textarea', rows: 2 }));
+                onChange: e => set('allowInsecure', e.target.checked) }), t('insecure')) : null,
+              field('commitEmails', 'emails', {}, 'remoteHint'),
+              field('repos', 'repos', { as: 'textarea', rows: 2 })));
       });
     }
 
-    function SourceManager({ sources, t, onClose, onChange }) {
+    function SourceManager({ ctx, sources, windowsPaths, t, onClose, onChange }) {
       const [editor, edit] = React.useState(undefined);
       const [confirm, setConfirm] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
@@ -125,12 +252,15 @@ window.__ModuleLoader__.load({
           if (!controller.signal.aborted) setBusy(false);
         }
       }
-      if (editor !== undefined) return h(SourceForm, { source: editor, t, onBack: () => edit(undefined),
+      if (editor !== undefined) return h(SourceForm, { source: editor, windowsPaths, t, onBack: () => edit(undefined),
         onSaved: () => { edit(undefined); onChange(); } });
       const button = (label, fn, extra) => h(primitives.Button, { size: 'sm', variant: 'outline', disabled: busy,
         onClick: fn, ...extra }, t(label));
       return h(panel.Modal, { open: true, title: t('settings'), closeLabel: t('close'), onClose: () => { if (!busy) onClose(); },
-        className: 'eden-service-dialog', footer: button('add', () => { setError(''); edit(null); }) },
+        className: 'eden-service-dialog dz-source-dialog', contentClassName: 'dz-dialog-scroll',
+        footer: h('div', { className: 'dz-source-actions' },
+          h(panel.DiscussInChat, { ctx, prompt: busy ? null : scanPrompt, secondary: true, label: t('scanWithAI'), onOpen: onClose }),
+          button('add', () => { setError(''); edit(null); })) },
         h('div', { className: 'eden-service-form' }, !sources.length && h('p', null, t('noSources')),
           sources.map(s => h('section', { key: s.id, className: 'dz-source' },
             h('div', { className: 'dz-source-heading' }, h('span', { className: 'dz-badge' }, providerName(s.provider, t)),
@@ -171,14 +301,15 @@ window.__ModuleLoader__.load({
     }
 
     const probe = async signal => {
-      const sources = await api('list', {}, signal);
+      const connection = await api('list', { includePathStyle: true }, signal);
+      const sources = connection.sources ?? connection;
       const active = sources.some(s => s.enabled);
-      return { status: active ? 'ready' : 'unconfigured', connection: sources };
+      return { status: active ? 'ready' : 'unconfigured', connection: { sources, windowsPaths: connection.windowsPaths } };
     };
     function Panel({ ctx, t }) {
       const connection = panel.useConnection(probe);
       const { state } = connection;
-      const sources = state.connection ?? [];
+      const { sources = [], windowsPaths } = state.connection ?? {};
       const enabled = sources.filter(s => s.enabled).length;
       const [period, setPeriod] = React.useState('本周');
       const [revision, refresh] = React.useReducer(n => n + 1, 0);
@@ -201,7 +332,7 @@ window.__ModuleLoader__.load({
         data?.incomplete && h('details', { className: 'ep-notice dz-warnings' }, h('summary', null, t('partial') + ' (' + data.warnings.length + ')'),
           h('ul', null, data.warnings.map((w, i) => h('li', { key: i }, w)))),
         data && h(Summary, { data, t }),
-        connection.open && h(SourceManager, { sources, t, onClose: connection.close,
+        connection.open && h(SourceManager, { ctx, sources, windowsPaths, t, onClose: connection.close,
           onChange: () => { connection.check(); refresh(); } }));
     }
 

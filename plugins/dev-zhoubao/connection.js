@@ -5,10 +5,11 @@ import { exchangePassword, refreshOAuth } from './gitlab.js';
 import { RepositoryError, normalizeBaseURL, stringList } from './repository.js';
 
 import { identity, providerInfo, remoteRequest } from './providers.js';
-import { validatePaths } from './local-git.js';
+import { normalizeLocalPaths, validatePaths } from './local-git.js';
 
 const RECORD_KEY = 'dev-zhoubao/sources';
 const RECORD_FORMAT = 'dev-zhoubao.sources.v2';
+const LOCAL_RECORD_FORMAT = 'dev-zhoubao.sources.local.v1';
 const LEGACY_KEY = 'dev-zhoubao/gitlab';
 /** Refresh this many seconds before expiry so a request never races the clock. */
 const REFRESH_MARGIN_SECONDS = 60;
@@ -60,14 +61,18 @@ function view(source) {
 
 export function createConnections(credentials, protection = windowsCredentialProtection, options = {}) {
   const fetchImpl = options.fetch ?? ((...args) => globalThis.fetch(...args));
+  const localStorage = protection === windowsCredentialProtection && process.platform !== 'win32';
   let sources = [];
   let revision = 0;
   let queue = Promise.resolve();
 
   async function persist(next, changed = true) {
-    const value = await protection.seal(JSON.stringify(next));
+    const localOnly = localStorage && next.every(source => source.provider === 'local');
+    const format = localOnly ? LOCAL_RECORD_FORMAT : RECORD_FORMAT;
+    const json = JSON.stringify(next);
+    const value = localOnly ? json : await protection.seal(json);
     try {
-      await credentials.modifyRecord(RECORD_KEY, () => ({ kind: 'grant', payload: { format: RECORD_FORMAT, value } }));
+      await credentials.modifyRecord(RECORD_KEY, () => ({ kind: 'grant', payload: { format, value } }));
     } catch {
       throw new RepositoryError('save-failed', '无法保存仓库配置，请检查本机凭据存储');
     }
@@ -79,15 +84,17 @@ export function createConnections(credentials, protection = windowsCredentialPro
     if (record.kind !== 'grant' || record.payload?.format !== format || typeof record.payload.value !== 'string') {
       throw new Error('Unknown credential format');
     }
-    return JSON.parse(await protection.open(record.payload.value));
+    return JSON.parse(format === LOCAL_RECORD_FORMAT ? record.payload.value : await protection.open(record.payload.value));
   }
 
   async function load() {
     const record = await credentials.readRecord(RECORD_KEY);
     if (record != null) {
-      const data = await unpack(record, RECORD_FORMAT);
+      const localOnly = record.payload?.format === LOCAL_RECORD_FORMAT;
+      const data = await unpack(record, localOnly ? LOCAL_RECORD_FORMAT : RECORD_FORMAT);
       if (!Array.isArray(data) || data.some(s => !s.id || !Object.hasOwn(providerInfo, s.provider)
-        || !Array.isArray(s.commitEmails) || !Array.isArray(s.repos))) throw new Error('Invalid sources');
+        || !Array.isArray(s.commitEmails) || !Array.isArray(s.repos)
+        || (localOnly && (s.provider !== 'local' || s.accessToken || s.refreshToken)))) throw new Error('Invalid sources');
       sources = data;
       return;
     }
@@ -176,8 +183,9 @@ export function createConnections(credentials, protection = windowsCredentialPro
     return view(find(id));
   }
 
-  function saveSource(input, signal) {
+  function saveSource(input, signal, expectedRevision) {
     return serialized(async () => {
+      if (expectedRevision !== undefined) assertRevision(expectedRevision);
       const old = input.id ? find(input.id) : null;
       const provider = input.provider ?? old?.provider;
       if (!Object.hasOwn(providerInfo, provider)) throw new RepositoryError('bad-request', '请选择仓库类型');
@@ -190,7 +198,8 @@ export function createConnections(credentials, protection = windowsCredentialPro
       if (typeof source.enabled !== 'boolean') throw new RepositoryError('bad-request', '启用状态无效');
       if (source.commitEmails.some(s => !/^[^\s@]+@[^\s@]+$/u.test(s))) throw new RepositoryError('bad-request', '提交邮箱格式无效');
       if (provider === 'local') {
-        source.localPaths = stringList(input.localPaths ?? old?.localPaths, /\r?\n/u);
+        const paths = input.localPaths ?? old?.localPaths;
+        source.localPaths = normalizeLocalPaths(Array.isArray(paths) ? paths : stringList(paths, /\r?\n/u));
         source.maxDepth = Math.max(1, Math.min(4, Number(input.maxDepth ?? old?.maxDepth ?? 2)));
         if (!Number.isInteger(source.maxDepth)) throw new RepositoryError('bad-request', '扫描深度必须是整数');
         await validatePaths(source.localPaths, signal);

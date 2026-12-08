@@ -205,10 +205,12 @@ test('the proxy is owner-only, sealed at rest, and groups commits into shares', 
     await assert.rejects(server.tools.get('gitlab_collect').execute({}, exec()), { code: 'not-configured' });
   });
 
-  await t.test('the weekly workflow registers its skill and read tools', async () => {
-    assert.ok(server.sections.some(section => section.name === 'gitlab-weekly-report'));
+  await t.test('the weekly workflow registers its skill and local setup tools', async () => {
+    const skill = server.sections.find(section => section.name === 'gitlab-weekly-report');
+    assert.match(skill.content, /zhoubao_scan_local.*zhoubao_configure_local_source/u);
     assert.deepEqual([...server.tools.keys()].sort(), [
       'gitlab_collect', 'gitlab_commit_diff', 'gitlab_file_slice', 'weekly_render',
+      'zhoubao_configure_local_source', 'zhoubao_scan_local',
     ]);
     assert.deepEqual([...server.commands.keys()], []);
   });

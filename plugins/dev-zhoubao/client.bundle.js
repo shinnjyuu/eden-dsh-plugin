@@ -445,7 +445,8 @@ window.__ModuleLoader__.load({
         }, state.message || (failed ? t('service.unreachable') : connectHint));
       }
 
-      function ConnectionForm({ title, closeLabel, cancelLabel, saveLabel, savingLabel, onClose, onSave, onSaved, children, disabled = false, message }) {
+      function ConnectionForm({ title, closeLabel, cancelLabel, saveLabel, savingLabel, onClose, onSave, onSaved,
+        children, disabled = false, message, className, contentClassName }) {
         const formId = React.useId();
         const operation = React.useRef(null);
         const [busy, setBusy] = React.useState(false);
@@ -470,7 +471,8 @@ window.__ModuleLoader__.load({
           }
         }
         return h(Modal, {
-          open: true, title, closeLabel, onClose: close, className: 'eden-service-dialog',
+          open: true, title, closeLabel, onClose: close,
+          className: className ? 'eden-service-dialog ' + className : 'eden-service-dialog', contentClassName,
           footer: h(React.Fragment, null,
             h(Button, { variant: 'outline', onClick: close, disabled: busy }, cancelLabel),
             h(Button, { type: 'submit', form: formId, disabled: disabled || busy }, busy ? savingLabel : saveLabel)),
@@ -496,7 +498,7 @@ window.__ModuleLoader__.load({
         }, t('service.back')) : null;
       }
 
-      const styles = ".eden-service-panel, .ep-log-dialog {\n  --ep-bg: var(--dsw-alias-bg-base, #fff);\n  --ep-subtle: var(--dsw-alias-bg-layer-2, #f8f8f9);\n  --ep-line: var(--dsw-alias-border-l1, #ebebee);\n  --ep-border: var(--ep-line);\n  --ep-ink: var(--dsw-alias-label-primary, #18181b);\n  --ep-secondary: var(--dsw-alias-label-secondary, #52525b);\n  color: var(--ep-ink);\n  background: var(--ep-bg);\n  font: 13px/1.5 system-ui, sans-serif;\n}\n.eden-service-panel { container: eden-service-panel / inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; }\n.eden-service-panel *, .ep-log-dialog * { box-sizing: border-box; }\n.ep-head, .ep-subbar, .ep-actions, .ep-segment, .ep-tabs, .ep-meta { display: flex; align-items: center; gap: 8px; }\n.ep-head, .ep-subbar { flex: none; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--ep-line); }\n.ep-head { min-height: 52px; padding-block: 6px; gap: 12px; }\n.ep-head h1 { font-size: 17px; line-height: 1.3; margin: 0; font-weight: 600; }\n.ep-actions { margin-inline-start: auto; flex-wrap: wrap; }\n.ep-head select, .ep-subbar input, .ep-button {\n  border: 1px solid var(--ep-line); border-radius: 7px; background: var(--ep-bg); color: var(--ep-ink);\n  height: 30px; padding: 0 10px; font: inherit; font-size: 12px;\n}\n.ep-head select { width: 145px; max-width: 100%; background: var(--ep-subtle); }\n.ep-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; cursor: pointer; }\n.ep-button:hover { background: var(--ep-subtle); }\n.ep-button.ep-primary { background: var(--ep-ink); color: var(--ep-bg); border-color: var(--ep-ink); }\n.ep-button:disabled { opacity: .5; cursor: default; }\n.ep-segment { padding: 2px; gap: 1px; border-radius: 7px; background: var(--ep-subtle); }\n.ep-segment button, .ep-tabs button { background: transparent; border: 0; color: var(--ep-secondary); font: inherit; font-size: 12px; cursor: pointer; }\n.ep-segment button { padding: 4px 10px; border-radius: 5px; }\n.ep-segment button[aria-pressed=true] { background: var(--ep-bg); color: var(--ep-ink); }\n.ep-subbar { min-height: 40px; justify-content: space-between; }\n.ep-tabs { gap: 0; }\n.ep-tabs button { height: 39px; padding: 0 9px; border-bottom: 2px solid transparent; }\n.ep-tabs button[aria-pressed=true] { border-bottom-color: var(--ep-ink); color: var(--ep-ink); }\n.ep-tabs small { margin-inline-start: 5px; font-variant-numeric: tabular-nums; }\n.ep-subbar input { width: min(220px,100%); }\n.ep-split, .ep-week { display: grid; grid-template-columns: minmax(200px, min(37%,380px)) minmax(0,1fr); flex: 1; min-height: 0; }\n.ep-week { grid-template-columns: minmax(180px,min(35%,300px)) minmax(0,1fr); }\n.ep-list-pane { display: grid; grid-template-rows: minmax(0,1fr) auto; min-width: 0; min-height: 0; }\n.ep-list-pane, .ep-stats { border-inline-end: 1px solid var(--ep-line); }\n.ep-list, .ep-stats { overflow: auto; }\n.ep-pager { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 38px;\n  padding: 4px 6px; border-top: 1px solid var(--ep-border); color: var(--ep-secondary); font-size: 12px; }\n.ep-pager span { text-align: center; line-height: 1.2; font-variant-numeric: tabular-nums; }\n.ep-pager .ep-button { flex: none; height: 26px; padding-inline: 5px; }\n.ep-pager .ep-button[aria-disabled=true] { opacity: .5; cursor: default; background: var(--ep-bg); }\n.ep-row { display: grid; gap: 5px; width: 100%; padding: 11px 18px; background: transparent; color: inherit; font: inherit;\n  text-align: start; cursor: pointer; border: 0; border-bottom: 1px solid var(--ep-line); overflow-wrap: anywhere; }\n.ep-row:hover, .ep-row[aria-pressed=true] { background: var(--ep-subtle); }\n.ep-row[aria-pressed=true] { box-shadow: inset 2px 0 var(--ep-ink); }\n.ep-row strong { font-weight: 550; }\n.ep-meta, .ep-notice, .ep-detail h3, .ep-stats h3 { color: var(--ep-secondary); font-size: 12px; }\n.ep-meta { flex-wrap: wrap; gap: 4px 8px; }\n.ep-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }\n.ep-dot[data-state]:not([data-state=ready]) { background: transparent; border: 1px solid currentColor; }\n.ep-pill { background: var(--ep-subtle); color: var(--ep-secondary); border-radius: 4px; padding: 1px 6px; font-size: 11px; }\n.ep-detail, .ep-stats, .ep-commits { overflow: auto; min-width: 0; padding: 20px 26px; overflow-wrap: anywhere; }\n.ep-detail h2 { margin: 6px 0; font-size: 17px; line-height: 1.45; }\n.ep-detail h3, .ep-stats h3 { margin: 18px 0 7px; }\n.ep-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--ep-line); }\n.ep-line, .ep-commit { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--ep-line); }\n.ep-line > :first-child { flex: 1; }\n.ep-notice, .eden-service-loading { padding: 8px 18px; margin: 0; }\n.ep-log-dialog { width: min(760px,92vw); }\n.ep-log { margin: 0; max-height: 55vh; overflow: auto; padding: 14px; border-radius: 7px; background: #18181b; color: #e4e4e7; font: 12px/1.65 ui-monospace, Consolas, monospace; }\n.ep-stats strong { font-size: 23px; }\n.ep-distribution { margin-block: 16px; }\n.ep-distribution label, .ep-group { display: flex; justify-content: space-between; gap: 8px; }\n.ep-track { margin-top: 6px; height: 5px; background: var(--ep-subtle); border-radius: 4px; overflow: hidden; }\n.ep-track > div { height: 100%; background: var(--ep-ink); }\n.ep-group { border-bottom: 1px solid var(--ep-line); padding-bottom: 6px; margin: 0; font-size: 13px; }\n.ep-commits section + section { margin-top: 18px; }\n.ep-commit { display: grid; grid-template-columns: 65px minmax(0,1fr) auto; }\n.ep-commit code, .ep-commit time { font-size: 11px; color: var(--ep-secondary); }\n:is(.eden-service-panel, .ep-log-dialog) :focus-visible { outline: 2px solid var(--ep-ink); outline-offset: -2px; }\n.eden-service-panel .eden-service-back { display: none; }\n@container eden-service-panel (max-width: 650px) {\n  .ep-head, .ep-subbar { padding-inline: 10px; gap: 4px; }\n  .ep-subbar input { margin-block: 4px; }\n  .ep-split { grid-template-columns: 1fr; }\n  .ep-list-pane { border-inline-end: 0; }\n  .ep-split[data-detail-open=true] .ep-list-pane, .ep-split[data-detail-open=false] .ep-detail { display: none; }\n  .ep-split .eden-service-back { display: inline-flex; margin-bottom: 8px; }\n  .ep-week { display: block; overflow: auto; }\n  .ep-stats { border: 0; border-bottom: 1px solid var(--ep-line); }\n  .ep-detail, .ep-stats, .ep-commits { padding: 16px; }\n}\n.eden-service-loading, .eden-service-empty {\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 13px;\n}\n.eden-service-empty {\n  min-height: 148px;\n  padding: 22px 16px;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  gap: 10px;\n  text-align: center;\n  overflow-wrap: anywhere;\n}\n.eden-service-empty strong { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }\n.eden-service-empty p { margin: 0; line-height: 1.55; }\n.eden-service-placeholders {\n  margin-top: 12px;\n  display: grid;\n  grid-template-columns: minmax(170px, .42fr) minmax(0, 1fr);\n  gap: 12px;\n}\n.eden-service-placeholders > div {\n  min-height: 148px;\n  border-radius: 10px;\n  background: var(--dsw-alias-bg-layer-2);\n  border: 1px solid var(--dsw-alias-border-l1);\n}\n.eden-service-dialog { width: min(440px, calc(100vw - 36px)); }\n.eden-service-form { display: grid; gap: 12px; }\n.eden-service-form label { display: grid; gap: 5px; min-width: 0; }\n.eden-service-form label > span:first-child { color: var(--dsw-alias-label-secondary); }\n.eden-service-field {\n  display: block;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  min-height: 32px;\n  padding: 5px 8px;\n  border: 1px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md, 8px);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 13px;\n  line-height: 20px;\n}\n.eden-service-field::placeholder { color: var(--dsw-alias-label-tertiary); }\n.eden-service-field:disabled { opacity: 0.6; }\ntextarea.eden-service-field { min-height: 60px; resize: vertical; }\n:is(.eden-service-panel, [role=\"dialog\"]) .eden-service-field:focus {\n  border-color: var(--dsw-alias-label-primary, #18181b);\n  outline: 2px solid var(--dsw-alias-label-primary, #18181b);\n  outline-offset: -2px;\n}\n.eden-service-form-error {\n  margin: 0;\n  color: var(--dsw-alias-label-primary, #18181b);\n  overflow-wrap: anywhere;\n}\n.eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n\n.ep-viewer-backdrop {\n  position: fixed;\n  inset: 0;\n  z-index: 9999;\n  box-sizing: border-box;\n  width: 100%;\n  height: 100%;\n  max-width: none;\n  max-height: none;\n  margin: 0;\n  padding: 0;\n  border: 0;\n  overflow: hidden;\n  overscroll-behavior: contain;\n  background: rgba(9, 9, 11, 0.84);\n  color: #fff;\n  user-select: none;\n}\n.ep-viewer-backdrop[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; }\n.ep-viewer-backdrop::backdrop { background: transparent; }\n.ep-viewer-stage {\n  display: grid;\n  grid-template: minmax(0, 1fr) / minmax(0, 1fr);\n  place-items: center;\n  overflow: hidden;\n  padding: min(calc(var(--dsh-frame-chrome-top, 0px) + 50px), 23vh) min(24px, 4vw);\n  touch-action: none;\n}\n.ep-viewer-img {\n  display: block;\n  max-width: none;\n  max-height: none;\n  cursor: grab;\n  will-change: transform;\n}\n.ep-viewer-stage[data-dragging], .ep-viewer-stage[data-dragging] .ep-viewer-img { cursor: grabbing; }\n.ep-viewer-bar, .ep-viewer-close {\n  border: 1px solid rgba(255, 255, 255, 0.24);\n  border-radius: 999px;\n  background: rgba(24, 24, 27, 0.96);\n  -webkit-app-region: no-drag;\n}\n.ep-viewer-bar {\n  display: flex;\n  flex-wrap: wrap;\n  justify-content: center;\n  gap: 2px;\n  width: max-content;\n  max-width: calc(100% - 16px);\n  margin: 0 auto max(12px, env(safe-area-inset-bottom));\n  padding: 4px;\n}\n.ep-viewer-backdrop .ep-viewer-close {\n  position: absolute;\n  top: calc(var(--dsh-frame-chrome-top, 0px) + 12px);\n  right: max(12px, env(safe-area-inset-right));\n  z-index: 1;\n}\n.ep-viewer-bar button, .ep-viewer-backdrop .ep-viewer-close {\n  display: grid;\n  place-items: center;\n  min-width: 36px;\n  height: 36px;\n  padding: 0 6px;\n  border-radius: 999px;\n  color: inherit;\n  font: inherit;\n  font-size: 13px;\n  font-variant-numeric: tabular-nums;\n  cursor: pointer;\n}\n.ep-viewer-bar button { border: 0; background: transparent; }\n.ep-viewer-bar .ep-viewer-percent { min-width: 52px; }\n.ep-viewer-backdrop button:hover:not(:disabled) { background-color: #3f3f46; }\n.ep-viewer-backdrop button:disabled { opacity: 0.45; cursor: default; }\n.ep-viewer-backdrop button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }\n\n.zentao-steps { overflow-wrap: anywhere; line-height: 1.7; }\n.zentao-steps table { display: block; overflow: auto; }\n.zentao-image-button { display: inline-flex; max-width: 100%; border: 0; padding: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }\n.zentao-image-button img { object-fit: contain; max-width: 100%; height: auto; max-height: 320px; }\n.zentao-attachment-frame img { max-width: 120px; max-height: 80px; }\n.zentao-attachments { margin-top: 16px; }\n.zentao-attachment-grid, .zentao-history-entry { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }\n.zentao-attachment { display: grid; gap: 3px; }\n.zentao-history-list { list-style: none; margin: 0; padding: 0; }\n.zentao-history-item { margin-block: 10px; border-left: 1px solid var(--ep-line); padding-left: 12px; }\n.zentao-history-entry, .zentao-attachment-name { font-size: 12px; color: var(--ep-secondary); }\n";
+      const styles = ".eden-service-panel, .ep-log-dialog {\n  --ep-bg: var(--dsw-alias-bg-base, #fff);\n  --ep-subtle: var(--dsw-alias-bg-layer-2, #f8f8f9);\n  --ep-line: var(--dsw-alias-border-l1, #ebebee);\n  --ep-border: var(--ep-line);\n  --ep-ink: var(--dsw-alias-label-primary, #18181b);\n  --ep-secondary: var(--dsw-alias-label-secondary, #52525b);\n  color: var(--ep-ink);\n  background: var(--ep-bg);\n  font: 13px/1.5 system-ui, sans-serif;\n}\n.eden-service-panel { container: eden-service-panel / inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; }\n.eden-service-panel *, .ep-log-dialog * { box-sizing: border-box; }\n.ep-head, .ep-subbar, .ep-actions, .ep-segment, .ep-tabs, .ep-meta { display: flex; align-items: center; gap: 8px; }\n.ep-head, .ep-subbar { flex: none; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--ep-line); }\n.ep-head { min-height: 52px; padding-block: 6px; gap: 12px; }\n.ep-head h1 { font-size: 17px; line-height: 1.3; margin: 0; font-weight: 600; }\n.ep-actions { margin-inline-start: auto; flex-wrap: wrap; }\n.ep-head select, .ep-subbar input, .ep-button {\n  border: 1px solid var(--ep-line); border-radius: 7px; background: var(--ep-bg); color: var(--ep-ink);\n  height: 30px; padding: 0 10px; font: inherit; font-size: 12px;\n}\n.ep-head select { width: 145px; max-width: 100%; background: var(--ep-subtle); }\n.ep-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; cursor: pointer; }\n.ep-button:hover { background: var(--ep-subtle); }\n.ep-button.ep-primary { background: var(--ep-ink); color: var(--ep-bg); border-color: var(--ep-ink); }\n.ep-button:disabled { opacity: .5; cursor: default; }\n.ep-segment { padding: 2px; gap: 1px; border-radius: 7px; background: var(--ep-subtle); }\n.ep-segment button, .ep-tabs button { background: transparent; border: 0; color: var(--ep-secondary); font: inherit; font-size: 12px; cursor: pointer; }\n.ep-segment button { padding: 4px 10px; border-radius: 5px; }\n.ep-segment button[aria-pressed=true] { background: var(--ep-bg); color: var(--ep-ink); }\n.ep-subbar { min-height: 40px; justify-content: space-between; }\n.ep-tabs { gap: 0; }\n.ep-tabs button { height: 39px; padding: 0 9px; border-bottom: 2px solid transparent; }\n.ep-tabs button[aria-pressed=true] { border-bottom-color: var(--ep-ink); color: var(--ep-ink); }\n.ep-tabs small { margin-inline-start: 5px; font-variant-numeric: tabular-nums; }\n.ep-subbar input { width: min(220px,100%); }\n.ep-split, .ep-week { display: grid; grid-template-columns: minmax(200px, min(37%,380px)) minmax(0,1fr); flex: 1; min-height: 0; }\n.ep-week { grid-template-columns: minmax(180px,min(35%,300px)) minmax(0,1fr); }\n.ep-list-pane { display: grid; grid-template-rows: minmax(0,1fr) auto; min-width: 0; min-height: 0; }\n.ep-list-pane, .ep-stats { border-inline-end: 1px solid var(--ep-line); }\n.ep-list, .ep-stats { overflow: auto; }\n.ep-pager { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 38px;\n  padding: 4px 6px; border-top: 1px solid var(--ep-border); color: var(--ep-secondary); font-size: 12px; }\n.ep-pager span { text-align: center; line-height: 1.2; font-variant-numeric: tabular-nums; }\n.ep-pager .ep-button { flex: none; height: 26px; padding-inline: 5px; }\n.ep-pager .ep-button[aria-disabled=true] { opacity: .5; cursor: default; background: var(--ep-bg); }\n.ep-row { display: grid; gap: 5px; width: 100%; padding: 11px 18px; background: transparent; color: inherit; font: inherit;\n  text-align: start; cursor: pointer; border: 0; border-bottom: 1px solid var(--ep-line); overflow-wrap: anywhere; }\n.ep-row:hover, .ep-row[aria-pressed=true] { background: var(--ep-subtle); }\n.ep-row[aria-pressed=true] { box-shadow: inset 2px 0 var(--ep-ink); }\n.ep-row strong { font-weight: 550; }\n.ep-meta, .ep-notice, .ep-detail h3, .ep-stats h3 { color: var(--ep-secondary); font-size: 12px; }\n.ep-meta { flex-wrap: wrap; gap: 4px 8px; }\n.ep-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }\n.ep-dot[data-state]:not([data-state=ready]) { background: transparent; border: 1px solid currentColor; }\n.ep-pill { background: var(--ep-subtle); color: var(--ep-secondary); border-radius: 4px; padding: 1px 6px; font-size: 11px; }\n.ep-detail, .ep-stats, .ep-commits { overflow: auto; min-width: 0; padding: 20px 26px; overflow-wrap: anywhere; }\n.ep-detail h2 { margin: 6px 0; font-size: 17px; line-height: 1.45; }\n.ep-detail h3, .ep-stats h3 { margin: 18px 0 7px; }\n.ep-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--ep-line); }\n.ep-line, .ep-commit { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--ep-line); }\n.ep-line > :first-child { flex: 1; }\n.ep-notice, .eden-service-loading { padding: 8px 18px; margin: 0; }\n.ep-log-dialog { width: min(760px,92vw); }\n.ep-log { margin: 0; max-height: 55vh; overflow: auto; padding: 14px; border-radius: 7px; background: #18181b; color: #e4e4e7; font: 12px/1.65 ui-monospace, Consolas, monospace; }\n.ep-stats strong { font-size: 23px; }\n.ep-distribution { margin-block: 16px; }\n.ep-distribution label, .ep-group { display: flex; justify-content: space-between; gap: 8px; }\n.ep-track { margin-top: 6px; height: 5px; background: var(--ep-subtle); border-radius: 4px; overflow: hidden; }\n.ep-track > div { height: 100%; background: var(--ep-ink); }\n.ep-group { border-bottom: 1px solid var(--ep-line); padding-bottom: 6px; margin: 0; font-size: 13px; }\n.ep-commits section + section { margin-top: 18px; }\n.ep-commit { display: grid; grid-template-columns: 65px minmax(0,1fr) auto; }\n.ep-commit code, .ep-commit time { font-size: 11px; color: var(--ep-secondary); }\n:is(.eden-service-panel, .ep-log-dialog) :focus-visible { outline: 2px solid var(--ep-ink); outline-offset: -2px; }\n.eden-service-panel .eden-service-back { display: none; }\n@container eden-service-panel (max-width: 650px) {\n  .ep-head, .ep-subbar { padding-inline: 10px; gap: 4px; }\n  .ep-subbar input { margin-block: 4px; }\n  .ep-split { grid-template-columns: 1fr; }\n  .ep-list-pane { border-inline-end: 0; }\n  .ep-split[data-detail-open=true] .ep-list-pane, .ep-split[data-detail-open=false] .ep-detail { display: none; }\n  .ep-split .eden-service-back { display: inline-flex; margin-bottom: 8px; }\n  .ep-week { display: block; overflow: auto; }\n  .ep-stats { border: 0; border-bottom: 1px solid var(--ep-line); }\n  .ep-detail, .ep-stats, .ep-commits { padding: 16px; }\n}\n.eden-service-loading, .eden-service-empty {\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 13px;\n}\n.eden-service-empty {\n  min-height: 148px;\n  padding: 22px 16px;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  gap: 10px;\n  text-align: center;\n  overflow-wrap: anywhere;\n}\n.eden-service-empty strong { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }\n.eden-service-empty p { margin: 0; line-height: 1.55; }\n.eden-service-placeholders {\n  margin-top: 12px;\n  display: grid;\n  grid-template-columns: minmax(170px, .42fr) minmax(0, 1fr);\n  gap: 12px;\n}\n.eden-service-placeholders > div {\n  min-height: 148px;\n  border-radius: 10px;\n  background: var(--dsw-alias-bg-layer-2);\n  border: 1px solid var(--dsw-alias-border-l1);\n}\n.eden-service-dialog { width: min(440px, calc(100vw - 36px)); }\n.eden-service-form { display: grid; gap: 12px; }\n.eden-service-form label { display: grid; gap: 5px; min-width: 0; }\n.eden-service-form label > span:first-child { color: var(--dsw-alias-label-secondary); }\n.eden-service-field {\n  display: block;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  min-height: 32px;\n  padding: 5px 8px;\n  border: 1px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md, 8px);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 13px;\n  line-height: 20px;\n}\n.eden-service-field::placeholder { color: var(--dsw-alias-label-tertiary); }\n.eden-service-field:disabled { opacity: 0.6; }\ntextarea.eden-service-field { min-height: 60px; resize: vertical; }\n:is(.eden-service-panel, [role=\"dialog\"]) .eden-service-field:focus {\n  border-color: var(--dsw-alias-label-primary, #18181b);\n  outline: 2px solid var(--dsw-alias-label-primary, #18181b);\n  outline-offset: -2px;\n}\n.eden-service-form-error {\n  margin: 0;\n  color: var(--dsw-alias-label-primary, #18181b);\n  overflow-wrap: anywhere;\n}\n.eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n\n.dz-local-paths, .dz-path-paste, .dz-folder-browser { display: grid; gap: 8px; min-width: 0; }\n.dz-path-paste[hidden] { display: none; }\n.dz-local-label, .dz-folder-message, .dz-folder-footer > span { color: var(--dsw-alias-label-secondary); }\n.dz-local-actions, .dz-source-actions, .dz-folder-roots, .dz-folder-footer {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n.dz-source-actions, .dz-folder-footer { justify-content: flex-end; }\n.dz-source-actions .ep-button {\n  --ep-bg: var(--dsw-alias-bg-layer-2);\n  --ep-subtle: var(--dsw-alias-interactive-bg-hover);\n  --ep-ink: var(--dsw-alias-label-primary);\n  --ep-line: var(--dsw-alias-border-l4);\n}\n.dz-path-paste > button { justify-self: start; }\n.dz-selected-paths, .dz-folder-list {\n  padding: 0;\n  margin: 0;\n  list-style: none;\n  overflow: auto;\n  overscroll-behavior: contain;\n  border: 1px solid var(--dsw-alias-border-l1);\n  border-radius: var(--dsw-radius-md, 8px);\n}\n.dz-selected-paths { max-height: 112px; }\n.dz-selected-paths li, .dz-folder-row {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 3px 6px 3px 10px;\n}\n.dz-selected-paths li + li, .dz-folder-row + .dz-folder-row { border-top: 1px solid var(--dsw-alias-border-l1); }\n.dz-selected-paths li > span { flex: 1; overflow-wrap: anywhere; white-space: pre-wrap; }\n.dz-selected-paths li > button, .dz-folder-row > button, .dz-folder-location > button { flex: none; }\n.dz-folder-picker {\n  width: min(600px, 100%);\n  max-height: 100%;\n  color: var(--dsw-alias-label-primary);\n  font: 13px/1.5 system-ui, sans-serif;\n}\n.dz-source-dialog { max-height: 100%; }\n.dz-dialog-scroll { min-height: 0; overflow: auto; }\n.dz-folder-location, .dz-folder-breadcrumbs, .dz-folder-error {\n  display: flex;\n  align-items: center;\n  min-width: 0;\n  gap: 4px;\n}\n.dz-folder-location { justify-content: space-between; }\n.dz-folder-breadcrumbs { overflow: auto hidden; }\n.dz-folder-breadcrumbs > * { flex: none; }\n.dz-folder-breadcrumbs button[aria-current], .dz-folder-roots button[aria-pressed=\"true\"] {\n  background: var(--dsw-alias-interactive-bg-hover);\n}\n.eden-service-form label.dz-folder-current, .dz-folder-current, .dz-folder-entry { display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; }\n.dz-folder-current { padding-inline: 10px; }\n.dz-folder-entry { flex: 1; }\n.dz-folder-entry svg { flex: none; color: var(--dsw-alias-label-secondary); }\n.dz-folder-check {\n  box-sizing: border-box;\n  width: 15px;\n  height: 15px;\n  margin: 0;\n  vertical-align: middle;\n  accent-color: var(--dsw-alias-label-secondary);\n  cursor: pointer;\n}\n.dz-folder-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.dz-folder-row:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dz-folder-list { max-height: min(45vh, 360px); }\n.dz-folder-message { margin: 0; overflow-wrap: anywhere; }\n.dz-folder-footer { flex: 1; }\n.dz-folder-footer > span { margin-inline-end: auto; }\n@media (max-width: 400px) {\n  .dz-folder-location { align-items: flex-start; flex-direction: column; }\n  .dz-folder-breadcrumbs { max-width: 100%; }\n}\n\n.ep-viewer-backdrop {\n  position: fixed;\n  inset: 0;\n  z-index: 9999;\n  box-sizing: border-box;\n  width: 100%;\n  height: 100%;\n  max-width: none;\n  max-height: none;\n  margin: 0;\n  padding: 0;\n  border: 0;\n  overflow: hidden;\n  overscroll-behavior: contain;\n  background: rgba(9, 9, 11, 0.84);\n  color: #fff;\n  user-select: none;\n}\n.ep-viewer-backdrop[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; }\n.ep-viewer-backdrop::backdrop { background: transparent; }\n.ep-viewer-stage {\n  display: grid;\n  grid-template: minmax(0, 1fr) / minmax(0, 1fr);\n  place-items: center;\n  overflow: hidden;\n  padding: min(calc(var(--dsh-frame-chrome-top, 0px) + 50px), 23vh) min(24px, 4vw);\n  touch-action: none;\n}\n.ep-viewer-img {\n  display: block;\n  max-width: none;\n  max-height: none;\n  cursor: grab;\n  will-change: transform;\n}\n.ep-viewer-stage[data-dragging], .ep-viewer-stage[data-dragging] .ep-viewer-img { cursor: grabbing; }\n.ep-viewer-bar, .ep-viewer-close {\n  border: 1px solid rgba(255, 255, 255, 0.24);\n  border-radius: 999px;\n  background: rgba(24, 24, 27, 0.96);\n  -webkit-app-region: no-drag;\n}\n.ep-viewer-bar {\n  display: flex;\n  flex-wrap: wrap;\n  justify-content: center;\n  gap: 2px;\n  width: max-content;\n  max-width: calc(100% - 16px);\n  margin: 0 auto max(12px, env(safe-area-inset-bottom));\n  padding: 4px;\n}\n.ep-viewer-backdrop .ep-viewer-close {\n  position: absolute;\n  top: calc(var(--dsh-frame-chrome-top, 0px) + 12px);\n  right: max(12px, env(safe-area-inset-right));\n  z-index: 1;\n}\n.ep-viewer-bar button, .ep-viewer-backdrop .ep-viewer-close {\n  display: grid;\n  place-items: center;\n  min-width: 36px;\n  height: 36px;\n  padding: 0 6px;\n  border-radius: 999px;\n  color: inherit;\n  font: inherit;\n  font-size: 13px;\n  font-variant-numeric: tabular-nums;\n  cursor: pointer;\n}\n.ep-viewer-bar button { border: 0; background: transparent; }\n.ep-viewer-bar .ep-viewer-percent { min-width: 52px; }\n.ep-viewer-backdrop button:hover:not(:disabled) { background-color: #3f3f46; }\n.ep-viewer-backdrop button:disabled { opacity: 0.45; cursor: default; }\n.ep-viewer-backdrop button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }\n\n.zentao-steps { overflow-wrap: anywhere; line-height: 1.7; }\n.zentao-steps table { display: block; overflow: auto; }\n.zentao-image-button { display: inline-flex; max-width: 100%; border: 0; padding: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }\n.zentao-image-button img { object-fit: contain; max-width: 100%; height: auto; max-height: 320px; }\n.zentao-attachment-frame img { max-width: 120px; max-height: 80px; }\n.zentao-attachments { margin-top: 16px; }\n.zentao-attachment-grid, .zentao-history-entry { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }\n.zentao-attachment { display: grid; gap: 3px; }\n.zentao-history-list { list-style: none; margin: 0; padding: 0; }\n.zentao-history-item { margin-block: 10px; border-left: 1px solid var(--ep-line); padding-left: 12px; }\n.zentao-history-entry, .zentao-attachment-name { font-size: 12px; color: var(--ep-secondary); }\n";
       return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, Pagination, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList,
         ImageViewer, clampViewerZoom, zoomViewerAt, nextDoubleClickScale };
     }
@@ -513,7 +515,11 @@ window.__ModuleLoader__.load({
       enable: '启用', disable: '停用', enabled: '已启用', disabled: '已停用', local: '本机', provider: '仓库类型', name: '名称',
       address: '平台地址', account: 'GitLab 账号', auth: '认证方式', password: '密码', token: '访问令牌',
       keep: '留空保留已保存的凭据', insecure: '这是可信内网，允许用 HTTP 传输密码',
-      paths: '本机目录（每行一个绝对路径）', depth: '扫描深度（1–4 层）', emails: '提交邮箱（可选，逗号分隔）',
+      paths: '本机目录', chooseFolders: '选择文件夹', pastePaths: '手动粘贴', pasteLabel: '每行粘贴一个绝对路径',
+      addPaths: '添加目录', removePath: '移除', removeFolder: '移除 {path}', roots: '位置', breadcrumbs: '当前路径',
+      parent: '上级目录', enter: '进入', enterFolder: '进入 {name}', selectCurrent: '选择当前目录',
+      selectedFolders: '已选 {n} 个目录', addSelected: '添加已选', loadingFolders: '正在读取目录…', noFolders: '此目录没有可浏览的子目录',
+      scanWithAI: '让 AI 帮我扫描配置', depth: '扫描深度（1–4 层）', emails: '提交邮箱（可选，逗号分隔）',
       repos: '限定仓库（可选，每行一个 owner/repo）', repoLocal: '限定仓库（可选，每行一个仓库名或 owner/repo）',
       localHint: '留空时使用每个仓库的 git config user.email。', remoteHint: '留空时使用平台账号的提交身份。',
       noSources: '尚未配置仓库源', allOff: '所有仓库源均已停用', refresh: '刷新提交', discuss: '去对话生成周报',
@@ -524,7 +530,12 @@ window.__ModuleLoader__.load({
       saving: 'Verifying…', enable: 'Enable', disable: 'Disable', enabled: 'Enabled', disabled: 'Disabled', local: 'Local',
       provider: 'Source type', name: 'Name', address: 'Platform URL', account: 'GitLab account', auth: 'Authentication',
       password: 'Password', token: 'Access token', keep: 'Leave blank to keep the saved credential',
-      insecure: 'Trusted intranet — allow sending the password over HTTP', paths: 'Local directories (one absolute path per line)',
+      insecure: 'Trusted intranet — allow sending the password over HTTP', paths: 'Local directories',
+      chooseFolders: 'Choose folders', pastePaths: 'Paste paths', pasteLabel: 'Paste one absolute path per line',
+      addPaths: 'Add paths', removePath: 'Remove', removeFolder: 'Remove {path}', roots: 'Locations', breadcrumbs: 'Current path',
+      parent: 'Up one level', enter: 'Open', enterFolder: 'Open {name}', selectCurrent: 'Select current folder',
+      selectedFolders: '{n} folders selected', addSelected: 'Add selected', loadingFolders: 'Reading folders…', noFolders: 'No browsable subfolders',
+      scanWithAI: 'Scan and configure with AI',
       depth: 'Scan depth (1–4 levels)', emails: 'Commit emails (optional, comma-separated)',
       repos: 'Limit repositories (optional, one owner/repo per line)', repoLocal: 'Limit repositories (optional, one name or owner/repo per line)',
       localHint: 'Defaults to git config user.email in each repository.', remoteHint: 'Defaults to your platform identity.',
@@ -550,14 +561,132 @@ window.__ModuleLoader__.load({
     }
 
     const providerName = (value, t) => value === 'local' ? t('local') : platforms[value][0];
-    function SourceForm({ t, source, onBack, onSaved }) {
+    const scanPrompt = '请使用 zhoubao_scan_local 帮我扫描本机 Git 仓库目录，并协助用 zhoubao_configure_local_source 配置周报的本机仓库源。';
+
+    function directoryKey(path, windowsPaths) {
+      const windows = windowsPaths ?? /^(?:[a-z]:[\\/]|\\\\)/iu.test(path);
+      return windows ? path.replace(/[\\/]+/gu, '\\').replace(/\\$/u, '').toLowerCase() : path;
+    }
+
+    function uniqueDirectories(paths, keyOf) {
+      const entries = new Map();
+      for (const path of paths) {
+        const key = keyOf(path);
+        if (!entries.has(key)) entries.set(key, path);
+      }
+      return [...entries.values()];
+    }
+
+    function FolderPickerModal({ t, keyOf, onClose, onAdd }) {
+      const [path, navigate] = React.useState(undefined);
+      const [revision, retry] = React.useReducer(n => n + 1, 0);
+      const [selected, setSelected] = React.useState(() => new Map());
+      const [lastView, setLastView] = React.useState(null);
+      const read = panel.useRead(api, 'browseDirectories', { path }, revision);
+      React.useEffect(() => { if (read.value) setLastView(read.value); }, [read.value]);
+      const view = read.value ?? lastView;
+      const location = React.useRef(null);
+      const breadcrumbs = React.useRef(null);
+      const current = read.value?.current;
+      React.useLayoutEffect(() => {
+        if (current && breadcrumbs.current) breadcrumbs.current.scrollLeft = breadcrumbs.current.scrollWidth;
+      }, [current]);
+
+      function go(next) {
+        location.current?.focus();
+        navigate(next);
+      }
+      function toggle(folder, checked) {
+        setSelected(previous => {
+          const next = new Map(previous);
+          if (checked) next.set(keyOf(folder), folder);
+          else next.delete(keyOf(folder));
+          return next;
+        });
+      }
+      const button = (label, onClick, extra) => h(primitives.Button, { type: 'button', variant: 'ghost', size: 'sm', onClick, ...extra }, label);
+      const checkbox = (folder, label) => h('input', { type: 'checkbox', className: 'dz-folder-check',
+        'aria-label': label, checked: selected.has(keyOf(folder)), onChange: e => toggle(folder, e.target.checked) });
+      return h(panel.Modal, { open: true, title: t('chooseFolders'), closeLabel: t('close'), onClose,
+        className: 'dz-folder-picker', contentClassName: 'dz-dialog-scroll', backdropBlur: false,
+        footer: h('div', { className: 'dz-folder-footer' },
+          h('span', { role: 'status' }, t('selectedFolders', { n: selected.size })),
+          button(t('cancel'), onClose, { variant: 'outline' }),
+          button(t('addSelected'), () => onAdd([...selected.values()]), { variant: 'primary', disabled: !selected.size })) },
+        h('div', { className: 'dz-folder-browser' },
+          view && h('nav', { className: 'dz-folder-roots', 'aria-label': t('roots') },
+            view.roots.map(root => button(root.label, () => go(root.path), {
+              key: root.path, title: root.path, variant: 'outline', 'aria-pressed': keyOf(root.path) === keyOf(view.current),
+            }))),
+          h('div', { className: 'dz-folder-location', ref: location, tabIndex: -1, 'aria-label': t('breadcrumbs') },
+            view && h(React.Fragment, null,
+              h('nav', { className: 'dz-folder-breadcrumbs', 'aria-label': t('breadcrumbs'), ref: breadcrumbs },
+                view.breadcrumbs.map(({ path: crumb, label }, index) =>
+                  h(React.Fragment, { key: crumb },
+                    index > 0 && h('span', { 'aria-hidden': true }, '›'),
+                    button(label, () => go(crumb), { title: crumb, 'aria-current': crumb === view.current ? 'location' : undefined })))),
+              button(t('parent'), () => go(view.parent), { disabled: !view.parent })),
+          ),
+          read.value && h('label', { className: 'dz-folder-current' },
+            checkbox(read.value.current, t('selectCurrent')), t('selectCurrent')),
+          read.loading && h('p', { role: 'status', className: 'dz-folder-message' }, t('loadingFolders')),
+          read.error && h('div', { className: 'dz-folder-error' },
+            h('p', { role: 'alert', className: 'dz-folder-message' }, read.error),
+            button(t('service.retry'), retry, { variant: 'outline' })),
+          read.value && (read.value.entries.length
+            ? h('ul', { className: 'dz-folder-list', key: read.value.current }, read.value.entries.map(entry =>
+              h('li', { key: entry.path, className: 'dz-folder-row', onDoubleClick: () => go(entry.path) },
+                h('div', { className: 'dz-folder-entry' },
+                  h('span', { onDoubleClick: e => e.stopPropagation() }, checkbox(entry.path, entry.name)),
+                  h('svg', { width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+                    strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                    h('path', { d: 'M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z' })),
+                  h('span', { className: 'dz-folder-name', title: entry.name }, entry.name)),
+                entry.isGitRepo && h('span', { className: 'dz-badge' }, 'Git'),
+                button(t('enter'), () => go(entry.path), { 'aria-label': t('enterFolder', { name: entry.name }) }))))
+            : h('p', { className: 'dz-folder-message' }, t('noFolders')))));
+    }
+
+    function LocalDirectories({ t, paths, onChange, keyOf, busy, draft, onDraft, onPaste }) {
+      const [picker, setPicker] = React.useState(false);
+      const [manual, setManual] = React.useState(false);
+      const labelId = React.useId();
+      const pasteId = React.useId();
+      const add = added => onChange(uniqueDirectories([...paths, ...added], keyOf));
+      return h('section', { className: 'dz-local-paths', 'aria-labelledby': labelId },
+        h('span', { id: labelId, className: 'dz-local-label' }, t('paths')),
+        h('div', { className: 'dz-local-actions' },
+          h(primitives.Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy, onClick: () => setPicker(true) }, t('chooseFolders')),
+          h(primitives.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy,
+            'aria-expanded': manual, 'aria-controls': pasteId, onClick: () => setManual(!manual) }, t('pastePaths'))),
+        h('div', { id: pasteId, className: 'dz-path-paste', hidden: !manual },
+          manual && h(React.Fragment, null,
+            h('label', null, h('span', null, t('pasteLabel')), h(panel.Field, { as: 'textarea', rows: 3,
+              disabled: busy, value: draft, onChange: e => onDraft(e.target.value) })),
+            h(primitives.Button, { type: 'button', size: 'sm', variant: 'outline', disabled: busy || !draft.trim(),
+              onClick: onPaste }, t('addPaths')))),
+        paths.length > 0 && h('ul', { className: 'dz-selected-paths' }, paths.map(path =>
+          h('li', { key: keyOf(path) },
+            h('span', null, path),
+            h(primitives.Button, { type: 'button', size: 'sm', variant: 'ghost', disabled: busy,
+              'aria-label': t('removeFolder', { path }), onClick: () => onChange(paths.filter(item => keyOf(item) !== keyOf(path))) },
+            t('removePath'))))),
+        picker && h(FolderPickerModal, { t, keyOf, onClose: () => setPicker(false),
+          onAdd: selected => { add(selected); setPicker(false); } }));
+    }
+
+    function SourceForm({ t, source, windowsPaths, onBack, onSaved }) {
+      const keyOf = path => directoryKey(path, windowsPaths);
+      const [pathDraft, setPathDraft] = React.useState('');
       const [form, setForm] = React.useState(() => ({
         provider: source?.provider ?? 'local', name: source?.name ?? '', baseURL: source?.baseURL ?? '',
         account: source?.account ?? '', authMode: source?.authMode ?? 'oauth', secret: '', allowInsecure: false,
-        localPaths: source?.localPaths.join('\n') ?? '', maxDepth: source?.maxDepth ?? 2,
+        localPaths: uniqueDirectories(source?.localPaths ?? [], keyOf), maxDepth: source?.maxDepth ?? 2,
         commitEmails: source?.commitEmails.join(', ') ?? '', repos: source?.repos.join('\n') ?? '',
       }));
       const set = (key, value) => setForm(prev => ({ ...prev, [key]: value }));
+      const pastedPaths = pathDraft.split(/\r?\n/u).map(path => path.trim()).filter(Boolean);
+      const localPaths = uniqueDirectories([...form.localPaths, ...pastedPaths], keyOf);
       const local = form.provider === 'local';
       const oauth = form.provider === 'gitlab' && form.authMode === 'oauth';
       const canKeep = source?.hasSecret && source.provider === form.provider && source.baseURL === form.baseURL
@@ -565,10 +694,11 @@ window.__ModuleLoader__.load({
       const insecure = oauth && form.secret && /^http:/iu.test(form.baseURL);
       return h(panel.ConnectionForm, {
         title: t(source ? 'edit' : 'add'), closeLabel: t('close'), cancelLabel: t('cancel'), saveLabel: t('save'),
+        className: 'dz-source-dialog', contentClassName: 'dz-dialog-scroll',
         savingLabel: t('saving'), onClose: onBack, onSaved,
-        disabled: local ? !form.localPaths.trim() : (!form.baseURL.trim() || (oauth && !form.account.trim()) ||
+        disabled: local ? !localPaths.length : (!form.baseURL.trim() || (oauth && !form.account.trim()) ||
           (!form.secret && !canKeep) || (insecure && !form.allowInsecure)),
-        onSave: signal => api('saveSource', { ...form, id: source?.id, authMode: oauth ? 'oauth' : 'pat' }, signal),
+        onSave: signal => api('saveSource', { ...form, localPaths, id: source?.id, authMode: oauth ? 'oauth' : 'pat' }, signal),
       }, busy => {
         function field(key, label, extra = {}, hint) {
           return h('label', null, h('span', null, t(label)), h(panel.Field, { name: key, disabled: busy,
@@ -581,9 +711,8 @@ window.__ModuleLoader__.load({
               setForm(prev => ({ ...prev, provider, baseURL: platforms[provider][1], account: '', secret: '', allowInsecure: false }));
             } }, Object.keys(platforms).map(p => h('option', { key: p, value: p }, providerName(p, t))))),
           field('name', 'name', { placeholder: providerName(form.provider, t) }),
-          local ? h(React.Fragment, null,
-            field('localPaths', 'paths', { as: 'textarea', rows: 3, required: true }),
-            field('maxDepth', 'depth', { type: 'number', min: 1, max: 4, required: true }))
+          local ? h(LocalDirectories, { t, paths: form.localPaths, onChange: paths => set('localPaths', paths), keyOf, busy,
+              draft: pathDraft, onDraft: setPathDraft, onPaste: () => { set('localPaths', localPaths); setPathDraft(''); } })
             : h(React.Fragment, null,
               field('baseURL', 'address', { type: 'url', required: true }),
               form.provider === 'gitlab' && h('label', null, h('span', null, t('auth')), h(panel.Field, { as: 'select',
@@ -593,13 +722,13 @@ window.__ModuleLoader__.load({
               field('secret', oauth ? 'password' : 'token', { type: 'password', required: !canKeep,
                 autoComplete: 'new-password', placeholder: canKeep ? t('keep') : '' }),
               insecure ? h('label', null, h('input', { type: 'checkbox', disabled: busy, checked: form.allowInsecure,
-                onChange: e => set('allowInsecure', e.target.checked) }), t('insecure')) : null),
-          field('commitEmails', 'emails', {}, local ? 'localHint' : 'remoteHint'),
-          field('repos', local ? 'repoLocal' : 'repos', { as: 'textarea', rows: 2 }));
+                onChange: e => set('allowInsecure', e.target.checked) }), t('insecure')) : null,
+              field('commitEmails', 'emails', {}, 'remoteHint'),
+              field('repos', 'repos', { as: 'textarea', rows: 2 })));
       });
     }
 
-    function SourceManager({ sources, t, onClose, onChange }) {
+    function SourceManager({ ctx, sources, windowsPaths, t, onClose, onChange }) {
       const [editor, edit] = React.useState(undefined);
       const [confirm, setConfirm] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
@@ -622,12 +751,15 @@ window.__ModuleLoader__.load({
           if (!controller.signal.aborted) setBusy(false);
         }
       }
-      if (editor !== undefined) return h(SourceForm, { source: editor, t, onBack: () => edit(undefined),
+      if (editor !== undefined) return h(SourceForm, { source: editor, windowsPaths, t, onBack: () => edit(undefined),
         onSaved: () => { edit(undefined); onChange(); } });
       const button = (label, fn, extra) => h(primitives.Button, { size: 'sm', variant: 'outline', disabled: busy,
         onClick: fn, ...extra }, t(label));
       return h(panel.Modal, { open: true, title: t('settings'), closeLabel: t('close'), onClose: () => { if (!busy) onClose(); },
-        className: 'eden-service-dialog', footer: button('add', () => { setError(''); edit(null); }) },
+        className: 'eden-service-dialog dz-source-dialog', contentClassName: 'dz-dialog-scroll',
+        footer: h('div', { className: 'dz-source-actions' },
+          h(panel.DiscussInChat, { ctx, prompt: busy ? null : scanPrompt, secondary: true, label: t('scanWithAI'), onOpen: onClose }),
+          button('add', () => { setError(''); edit(null); })) },
         h('div', { className: 'eden-service-form' }, !sources.length && h('p', null, t('noSources')),
           sources.map(s => h('section', { key: s.id, className: 'dz-source' },
             h('div', { className: 'dz-source-heading' }, h('span', { className: 'dz-badge' }, providerName(s.provider, t)),
@@ -668,14 +800,15 @@ window.__ModuleLoader__.load({
     }
 
     const probe = async signal => {
-      const sources = await api('list', {}, signal);
+      const connection = await api('list', { includePathStyle: true }, signal);
+      const sources = connection.sources ?? connection;
       const active = sources.some(s => s.enabled);
-      return { status: active ? 'ready' : 'unconfigured', connection: sources };
+      return { status: active ? 'ready' : 'unconfigured', connection: { sources, windowsPaths: connection.windowsPaths } };
     };
     function Panel({ ctx, t }) {
       const connection = panel.useConnection(probe);
       const { state } = connection;
-      const sources = state.connection ?? [];
+      const { sources = [], windowsPaths } = state.connection ?? {};
       const enabled = sources.filter(s => s.enabled).length;
       const [period, setPeriod] = React.useState('本周');
       const [revision, refresh] = React.useReducer(n => n + 1, 0);
@@ -698,7 +831,7 @@ window.__ModuleLoader__.load({
         data?.incomplete && h('details', { className: 'ep-notice dz-warnings' }, h('summary', null, t('partial') + ' (' + data.warnings.length + ')'),
           h('ul', null, data.warnings.map((w, i) => h('li', { key: i }, w)))),
         data && h(Summary, { data, t }),
-        connection.open && h(SourceManager, { sources, t, onClose: connection.close,
+        connection.open && h(SourceManager, { ctx, sources, windowsPaths, t, onClose: connection.close,
           onChange: () => { connection.check(); refresh(); } }));
     }
 
