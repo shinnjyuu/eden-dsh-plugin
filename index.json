@@ -16,22 +16,22 @@
         "en": "Browse, search, and manage ZenTao bugs and stories from Work sessions."
       },
       "author": "方子谦",
-      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/5d9a06b9c6c5da0dd29b3aa46e6bbfdaeb653d9d/plugins/zentao-panel/icon.png",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/-/plugins/zentao-panel/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/zentao-panel"
       },
       "versions": [
         {
-          "version": "1.5.1",
-          "publishTimestamp": 1796653759,
+          "version": "1.5.2",
+          "publishTimestamp": null,
           "engines": {
             "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "5d9a06b9c6c5da0dd29b3aa46e6bbfdaeb653d9d",
+            "commit": "-",
             "path": "plugins/zentao-panel"
           }
         }
