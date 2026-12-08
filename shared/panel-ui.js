@@ -85,6 +85,186 @@ function createPanelUI(React, primitives, iconPath) {
       'aria-hidden': true }, h('path', { d: iconPath }));
   }
 
+  const viewerFit = { scale: 1, x: 0, y: 0, rotation: 0 };
+  const viewerOrigin = { x: 0, y: 0 };
+  const viewerZoomStep = 1.2;
+
+  function clampViewerZoom(scale) {
+    return Math.min(8, Math.max(0.25, scale));
+  }
+
+  function zoomViewerAt({ scale, x, y }, nextScale, pointer, center) {
+    const zoom = clampViewerZoom(nextScale);
+    const ratio = zoom / scale;
+    return {
+      scale: zoom,
+      x: x + (pointer.x - center.x - x) * (1 - ratio),
+      y: y + (pointer.y - center.y - y) * (1 - ratio),
+    };
+  }
+
+  function nextDoubleClickScale(currentScale, fitScale, naturalRatio) {
+    return currentScale > fitScale ? fitScale : clampViewerZoom(Math.max(2, naturalRatio));
+  }
+
+  function viewerButton(label, onClick, content, props) {
+    return h('button', { type: 'button', title: label, 'aria-label': label, onClick, ...props }, content);
+  }
+
+  function viewerIcon(path) {
+    return h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none',
+      stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round',
+      'aria-hidden': true }, h('path', { d: path }));
+  }
+
+  function ImageViewer({ src, alt, labels, onClose }) {
+    const dialog = React.useRef(null);
+    const stage = React.useRef(null);
+    const image = React.useRef(null);
+    const drag = React.useRef(null);
+    const dragged = React.useRef(false);
+    const [dragging, setDragging] = React.useState(false);
+    const [view, setView] = React.useState(viewerFit);
+    const [natural, setNatural] = React.useState({ width: 0, height: 0 });
+    const [viewport, setViewport] = React.useState({ width: 0, height: 0 });
+    // Fit the rotated image to the stage and keep small originals at their natural size.
+    const sideways = view.rotation % 180 !== 0;
+    const fit = natural.width && natural.height && Math.min(1,
+      viewport.width / (sideways ? natural.height : natural.width),
+      viewport.height / (sideways ? natural.width : natural.height));
+
+    function centerAt(element) {
+      const rect = element.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+
+    const zoomBy = React.useCallback((factor, pointer = viewerOrigin, center = viewerOrigin) => {
+      setView(current => ({ ...current, ...zoomViewerAt(current, current.scale * factor, pointer, center) }));
+    }, []);
+    const reset = React.useCallback(() => setView(viewerFit), []);
+    const actualSize = React.useCallback(() => {
+      if (fit) setView(current => ({ ...current, scale: clampViewerZoom(1 / fit), x: 0, y: 0 }));
+    }, [fit]);
+    const rotate = React.useCallback(() => {
+      setView(current => ({ ...current, rotation: (current.rotation + 90) % 360 }));
+    }, []);
+
+    React.useLayoutEffect(() => {
+      const layer = dialog.current;
+      const surface = stage.current;
+      layer.showModal();
+      const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => setViewport({ width, height }));
+      observer.observe(surface);
+      const wheel = event => {
+        event.preventDefault();
+        if (event.deltaY === 0) return;
+        zoomBy(event.deltaY < 0 ? viewerZoomStep : 1 / viewerZoomStep,
+          { x: event.clientX, y: event.clientY }, centerAt(surface));
+      };
+      surface.addEventListener('wheel', wheel, { passive: false });
+      return () => {
+        surface.removeEventListener('wheel', wheel);
+        observer.disconnect();
+        layer.close();
+      };
+    }, [zoomBy]);
+
+    React.useLayoutEffect(() => {
+      const layer = dialog.current;
+      const shortcuts = new Map([
+        ['Escape', onClose], ['+', () => zoomBy(viewerZoomStep)], ['=', () => zoomBy(viewerZoomStep)],
+        ['-', () => zoomBy(1 / viewerZoomStep)], ['0', reset], ['1', actualSize], ['r', rotate], ['R', rotate],
+      ]);
+      function keydown(event) {
+        const active = layer.ownerDocument.activeElement;
+        if (!layer.open || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey
+          || (active && active !== layer.ownerDocument.body && !layer.contains(active))) return;
+        if (event.key === 'Tab') {
+          const buttons = [...layer.querySelectorAll('button:not(:disabled)')];
+          if (!buttons.includes(active) || active === (event.shiftKey ? buttons[0] : buttons.at(-1))) {
+            event.preventDefault();
+            (event.shiftKey ? buttons.at(-1) : buttons[0]).focus();
+          }
+          return;
+        }
+        const action = shortcuts.get(event.key);
+        if (!action) return;
+        event.preventDefault();
+        event.stopPropagation();
+        action();
+      }
+      const options = { capture: true };
+      window.addEventListener('keydown', keydown, options);
+      return () => window.removeEventListener('keydown', keydown, options);
+    }, [actualSize, onClose, reset, rotate, zoomBy]);
+
+    function startDrag(event) {
+      const { pointerId, clientX, clientY, target } = event;
+      const pan = target === image.current;
+      if (event.button !== 0 || drag.current || (!pan && target !== stage.current && target !== dialog.current)) return;
+      target.setPointerCapture(pointerId);
+      drag.current = { pointerId, x: clientX, y: clientY, distance: 0, pan };
+      dragged.current = false;
+      if (pan) setDragging(true);
+    }
+
+    function moveDrag(event) {
+      const active = drag.current;
+      if (!active || active.pointerId !== event.pointerId) return;
+      const dx = event.clientX - active.x;
+      const dy = event.clientY - active.y;
+      if (dx === 0 && dy === 0) return;
+      active.x = event.clientX;
+      active.y = event.clientY;
+      active.distance += Math.hypot(dx, dy);
+      dragged.current = active.distance > 4;
+      if (active.pan) setView(current => ({ ...current, x: current.x + dx, y: current.y + dy }));
+    }
+
+    function stopDrag(event) {
+      if (drag.current?.pointerId !== event.pointerId) return;
+      if (event.type === 'pointerup') moveDrag(event);
+      drag.current = null;
+      setDragging(false);
+      // The browser releases pointer capture after pointerup or pointercancel.
+    }
+
+    function doubleClick(event) {
+      if (dragged.current || !fit) return;
+      const pointer = { x: event.clientX, y: event.clientY };
+      const center = centerAt(stage.current);
+      setView(current => {
+        const scale = nextDoubleClickScale(current.scale, viewerFit.scale, 1 / fit);
+        return { ...current, ...(scale === viewerFit.scale ? { scale, x: 0, y: 0 } : zoomViewerAt(current, scale, pointer, center)) };
+      });
+    }
+
+    const percent = `${Math.round(view.scale * 100)}%`;
+    const closeIcon = 'm6 6 12 12M18 6 6 18';
+    return h('dialog', { ref: dialog, className: 'ep-viewer-backdrop', role: 'dialog', 'aria-modal': true,
+      'aria-label': labels.dialog, onCancel: event => { event.preventDefault(); onClose(); },
+      onPointerDown: startDrag, onPointerMove: moveDrag, onPointerUp: stopDrag,
+      onPointerCancel: stopDrag, onLostPointerCapture: stopDrag,
+      onClick: event => {
+        if (!dragged.current && (event.target === event.currentTarget || event.target === stage.current)) onClose();
+      } },
+      viewerButton(labels.close, onClose, viewerIcon(closeIcon), { className: 'ep-viewer-close' }),
+      h('div', { ref: stage, className: 'ep-viewer-stage', 'data-dragging': dragging || undefined },
+        h('img', { ref: image, className: 'ep-viewer-img', src, alt, draggable: false, referrerPolicy: 'no-referrer',
+          onLoad: ({ currentTarget }) => setNatural({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight }),
+          onDoubleClick: doubleClick,
+          style: { width: natural.width * fit, height: natural.height * fit,
+            transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale}) rotate(${view.rotation}deg)` } })),
+      h('div', { className: 'ep-viewer-bar' },
+        viewerButton(labels.zoomOut, () => zoomBy(1 / viewerZoomStep), viewerIcon('M5 12h14')),
+        viewerButton(labels.reset, reset, percent, { 'aria-label': `${labels.reset} (${percent})`, className: 'ep-viewer-percent' }),
+        viewerButton(labels.zoomIn, () => zoomBy(viewerZoomStep), viewerIcon('M5 12h14M12 5v14')),
+        viewerButton(labels.actualSize, actualSize, '1:1', { disabled: !fit }),
+        viewerButton(labels.rotate, rotate, viewerIcon('M20 4v5h-5m5 0a8 8 0 1 0 .4 6')),
+        viewerButton(labels.reset, reset, viewerIcon('M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5')),
+        viewerButton(labels.close, onClose, viewerIcon(closeIcon))));
+  }
+
   function Field({ as = 'input', className, ...props }) {
     return h(as, {
       ...props,
@@ -311,5 +491,6 @@ function createPanelUI(React, primitives, iconPath) {
   }
 
   const styles = __EDEN_PANEL_STYLES__;
-  return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, Pagination, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
+  return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, Pagination, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList,
+    ImageViewer, clampViewerZoom, zoomViewerAt, nextDoubleClickScale };
 }

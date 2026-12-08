@@ -3,8 +3,9 @@ window.__ModuleLoader__.load({
   id: '@local/zentao-panel',
   factory(require) {
     const React = require('react');
+    const { createPortal } = require('react-dom');
     const primitives = require('@deepseek-ai/dsh-client-ui-primitives/client');
-    const { Button, ImageLightbox, Switch } = primitives;
+    const { Button, Switch } = primitives;
     function createPanelUI(React, primitives, iconPath) {
       const { Button, Modal } = primitives;
       const h = React.createElement;
@@ -90,6 +91,186 @@ window.__ModuleLoader__.load({
         return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
           stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round',
           'aria-hidden': true }, h('path', { d: iconPath }));
+      }
+
+      const viewerFit = { scale: 1, x: 0, y: 0, rotation: 0 };
+      const viewerOrigin = { x: 0, y: 0 };
+      const viewerZoomStep = 1.2;
+
+      function clampViewerZoom(scale) {
+        return Math.min(8, Math.max(0.25, scale));
+      }
+
+      function zoomViewerAt({ scale, x, y }, nextScale, pointer, center) {
+        const zoom = clampViewerZoom(nextScale);
+        const ratio = zoom / scale;
+        return {
+          scale: zoom,
+          x: x + (pointer.x - center.x - x) * (1 - ratio),
+          y: y + (pointer.y - center.y - y) * (1 - ratio),
+        };
+      }
+
+      function nextDoubleClickScale(currentScale, fitScale, naturalRatio) {
+        return currentScale > fitScale ? fitScale : clampViewerZoom(Math.max(2, naturalRatio));
+      }
+
+      function viewerButton(label, onClick, content, props) {
+        return h('button', { type: 'button', title: label, 'aria-label': label, onClick, ...props }, content);
+      }
+
+      function viewerIcon(path) {
+        return h('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none',
+          stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round',
+          'aria-hidden': true }, h('path', { d: path }));
+      }
+
+      function ImageViewer({ src, alt, labels, onClose }) {
+        const dialog = React.useRef(null);
+        const stage = React.useRef(null);
+        const image = React.useRef(null);
+        const drag = React.useRef(null);
+        const dragged = React.useRef(false);
+        const [dragging, setDragging] = React.useState(false);
+        const [view, setView] = React.useState(viewerFit);
+        const [natural, setNatural] = React.useState({ width: 0, height: 0 });
+        const [viewport, setViewport] = React.useState({ width: 0, height: 0 });
+        // Fit the rotated image to the stage and keep small originals at their natural size.
+        const sideways = view.rotation % 180 !== 0;
+        const fit = natural.width && natural.height && Math.min(1,
+          viewport.width / (sideways ? natural.height : natural.width),
+          viewport.height / (sideways ? natural.width : natural.height));
+
+        function centerAt(element) {
+          const rect = element.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        }
+
+        const zoomBy = React.useCallback((factor, pointer = viewerOrigin, center = viewerOrigin) => {
+          setView(current => ({ ...current, ...zoomViewerAt(current, current.scale * factor, pointer, center) }));
+        }, []);
+        const reset = React.useCallback(() => setView(viewerFit), []);
+        const actualSize = React.useCallback(() => {
+          if (fit) setView(current => ({ ...current, scale: clampViewerZoom(1 / fit), x: 0, y: 0 }));
+        }, [fit]);
+        const rotate = React.useCallback(() => {
+          setView(current => ({ ...current, rotation: (current.rotation + 90) % 360 }));
+        }, []);
+
+        React.useLayoutEffect(() => {
+          const layer = dialog.current;
+          const surface = stage.current;
+          layer.showModal();
+          const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => setViewport({ width, height }));
+          observer.observe(surface);
+          const wheel = event => {
+            event.preventDefault();
+            if (event.deltaY === 0) return;
+            zoomBy(event.deltaY < 0 ? viewerZoomStep : 1 / viewerZoomStep,
+              { x: event.clientX, y: event.clientY }, centerAt(surface));
+          };
+          surface.addEventListener('wheel', wheel, { passive: false });
+          return () => {
+            surface.removeEventListener('wheel', wheel);
+            observer.disconnect();
+            layer.close();
+          };
+        }, [zoomBy]);
+
+        React.useLayoutEffect(() => {
+          const layer = dialog.current;
+          const shortcuts = new Map([
+            ['Escape', onClose], ['+', () => zoomBy(viewerZoomStep)], ['=', () => zoomBy(viewerZoomStep)],
+            ['-', () => zoomBy(1 / viewerZoomStep)], ['0', reset], ['1', actualSize], ['r', rotate], ['R', rotate],
+          ]);
+          function keydown(event) {
+            const active = layer.ownerDocument.activeElement;
+            if (!layer.open || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey
+              || (active && active !== layer.ownerDocument.body && !layer.contains(active))) return;
+            if (event.key === 'Tab') {
+              const buttons = [...layer.querySelectorAll('button:not(:disabled)')];
+              if (!buttons.includes(active) || active === (event.shiftKey ? buttons[0] : buttons.at(-1))) {
+                event.preventDefault();
+                (event.shiftKey ? buttons.at(-1) : buttons[0]).focus();
+              }
+              return;
+            }
+            const action = shortcuts.get(event.key);
+            if (!action) return;
+            event.preventDefault();
+            event.stopPropagation();
+            action();
+          }
+          const options = { capture: true };
+          window.addEventListener('keydown', keydown, options);
+          return () => window.removeEventListener('keydown', keydown, options);
+        }, [actualSize, onClose, reset, rotate, zoomBy]);
+
+        function startDrag(event) {
+          const { pointerId, clientX, clientY, target } = event;
+          const pan = target === image.current;
+          if (event.button !== 0 || drag.current || (!pan && target !== stage.current && target !== dialog.current)) return;
+          target.setPointerCapture(pointerId);
+          drag.current = { pointerId, x: clientX, y: clientY, distance: 0, pan };
+          dragged.current = false;
+          if (pan) setDragging(true);
+        }
+
+        function moveDrag(event) {
+          const active = drag.current;
+          if (!active || active.pointerId !== event.pointerId) return;
+          const dx = event.clientX - active.x;
+          const dy = event.clientY - active.y;
+          if (dx === 0 && dy === 0) return;
+          active.x = event.clientX;
+          active.y = event.clientY;
+          active.distance += Math.hypot(dx, dy);
+          dragged.current = active.distance > 4;
+          if (active.pan) setView(current => ({ ...current, x: current.x + dx, y: current.y + dy }));
+        }
+
+        function stopDrag(event) {
+          if (drag.current?.pointerId !== event.pointerId) return;
+          if (event.type === 'pointerup') moveDrag(event);
+          drag.current = null;
+          setDragging(false);
+          // The browser releases pointer capture after pointerup or pointercancel.
+        }
+
+        function doubleClick(event) {
+          if (dragged.current || !fit) return;
+          const pointer = { x: event.clientX, y: event.clientY };
+          const center = centerAt(stage.current);
+          setView(current => {
+            const scale = nextDoubleClickScale(current.scale, viewerFit.scale, 1 / fit);
+            return { ...current, ...(scale === viewerFit.scale ? { scale, x: 0, y: 0 } : zoomViewerAt(current, scale, pointer, center)) };
+          });
+        }
+
+        const percent = `${Math.round(view.scale * 100)}%`;
+        const closeIcon = 'm6 6 12 12M18 6 6 18';
+        return h('dialog', { ref: dialog, className: 'ep-viewer-backdrop', role: 'dialog', 'aria-modal': true,
+          'aria-label': labels.dialog, onCancel: event => { event.preventDefault(); onClose(); },
+          onPointerDown: startDrag, onPointerMove: moveDrag, onPointerUp: stopDrag,
+          onPointerCancel: stopDrag, onLostPointerCapture: stopDrag,
+          onClick: event => {
+            if (!dragged.current && (event.target === event.currentTarget || event.target === stage.current)) onClose();
+          } },
+          viewerButton(labels.close, onClose, viewerIcon(closeIcon), { className: 'ep-viewer-close' }),
+          h('div', { ref: stage, className: 'ep-viewer-stage', 'data-dragging': dragging || undefined },
+            h('img', { ref: image, className: 'ep-viewer-img', src, alt, draggable: false, referrerPolicy: 'no-referrer',
+              onLoad: ({ currentTarget }) => setNatural({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight }),
+              onDoubleClick: doubleClick,
+              style: { width: natural.width * fit, height: natural.height * fit,
+                transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale}) rotate(${view.rotation}deg)` } })),
+          h('div', { className: 'ep-viewer-bar' },
+            viewerButton(labels.zoomOut, () => zoomBy(1 / viewerZoomStep), viewerIcon('M5 12h14')),
+            viewerButton(labels.reset, reset, percent, { 'aria-label': `${labels.reset} (${percent})`, className: 'ep-viewer-percent' }),
+            viewerButton(labels.zoomIn, () => zoomBy(viewerZoomStep), viewerIcon('M5 12h14M12 5v14')),
+            viewerButton(labels.actualSize, actualSize, '1:1', { disabled: !fit }),
+            viewerButton(labels.rotate, rotate, viewerIcon('M20 4v5h-5m5 0a8 8 0 1 0 .4 6')),
+            viewerButton(labels.reset, reset, viewerIcon('M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5')),
+            viewerButton(labels.close, onClose, viewerIcon(closeIcon))));
       }
 
       function Field({ as = 'input', className, ...props }) {
@@ -317,8 +498,9 @@ window.__ModuleLoader__.load({
         }, t('service.back')) : null;
       }
 
-      const styles = ".eden-service-panel, .ep-log-dialog {\n  --ep-bg: var(--dsw-alias-bg-base, #fff);\n  --ep-subtle: var(--dsw-alias-bg-layer-2, #f8f8f9);\n  --ep-line: var(--dsw-alias-border-l1, #ebebee);\n  --ep-border: var(--ep-line);\n  --ep-ink: var(--dsw-alias-label-primary, #18181b);\n  --ep-secondary: var(--dsw-alias-label-secondary, #52525b);\n  color: var(--ep-ink);\n  background: var(--ep-bg);\n  font: 13px/1.5 system-ui, sans-serif;\n}\n.eden-service-panel { container: eden-service-panel / inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; }\n.eden-service-panel *, .ep-log-dialog * { box-sizing: border-box; }\n.ep-head, .ep-subbar, .ep-actions, .ep-segment, .ep-tabs, .ep-meta { display: flex; align-items: center; gap: 8px; }\n.ep-head, .ep-subbar { flex: none; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--ep-line); }\n.ep-head { min-height: 52px; padding-block: 6px; gap: 12px; }\n.ep-head h1 { font-size: 17px; line-height: 1.3; margin: 0; font-weight: 600; }\n.ep-actions { margin-inline-start: auto; flex-wrap: wrap; }\n.ep-head select, .ep-subbar input, .ep-button {\n  border: 1px solid var(--ep-line); border-radius: 7px; background: var(--ep-bg); color: var(--ep-ink);\n  height: 30px; padding: 0 10px; font: inherit; font-size: 12px;\n}\n.ep-head select { width: 145px; max-width: 100%; background: var(--ep-subtle); }\n.ep-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; cursor: pointer; }\n.ep-button:hover { background: var(--ep-subtle); }\n.ep-button.ep-primary { background: var(--ep-ink); color: var(--ep-bg); border-color: var(--ep-ink); }\n.ep-button:disabled { opacity: .5; cursor: default; }\n.ep-segment { padding: 2px; gap: 1px; border-radius: 7px; background: var(--ep-subtle); }\n.ep-segment button, .ep-tabs button { background: transparent; border: 0; color: var(--ep-secondary); font: inherit; font-size: 12px; cursor: pointer; }\n.ep-segment button { padding: 4px 10px; border-radius: 5px; }\n.ep-segment button[aria-pressed=true] { background: var(--ep-bg); color: var(--ep-ink); }\n.ep-subbar { min-height: 40px; justify-content: space-between; }\n.ep-tabs { gap: 0; }\n.ep-tabs button { height: 39px; padding: 0 9px; border-bottom: 2px solid transparent; }\n.ep-tabs button[aria-pressed=true] { border-bottom-color: var(--ep-ink); color: var(--ep-ink); }\n.ep-tabs small { margin-inline-start: 5px; font-variant-numeric: tabular-nums; }\n.ep-subbar input { width: min(220px,100%); }\n.ep-split, .ep-week { display: grid; grid-template-columns: minmax(200px, min(37%,380px)) minmax(0,1fr); flex: 1; min-height: 0; }\n.ep-week { grid-template-columns: minmax(180px,min(35%,300px)) minmax(0,1fr); }\n.ep-list-pane { display: grid; grid-template-rows: minmax(0,1fr) auto; min-width: 0; min-height: 0; }\n.ep-list-pane, .ep-stats { border-inline-end: 1px solid var(--ep-line); }\n.ep-list, .ep-stats { overflow: auto; }\n.ep-pager { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 38px;\n  padding: 4px 6px; border-top: 1px solid var(--ep-border); color: var(--ep-secondary); font-size: 12px; }\n.ep-pager span { text-align: center; line-height: 1.2; font-variant-numeric: tabular-nums; }\n.ep-pager .ep-button { flex: none; height: 26px; padding-inline: 5px; }\n.ep-pager .ep-button[aria-disabled=true] { opacity: .5; cursor: default; background: var(--ep-bg); }\n.ep-row { display: grid; gap: 5px; width: 100%; padding: 11px 18px; background: transparent; color: inherit; font: inherit;\n  text-align: start; cursor: pointer; border: 0; border-bottom: 1px solid var(--ep-line); overflow-wrap: anywhere; }\n.ep-row:hover, .ep-row[aria-pressed=true] { background: var(--ep-subtle); }\n.ep-row[aria-pressed=true] { box-shadow: inset 2px 0 var(--ep-ink); }\n.ep-row strong { font-weight: 550; }\n.ep-meta, .ep-notice, .ep-detail h3, .ep-stats h3 { color: var(--ep-secondary); font-size: 12px; }\n.ep-meta { flex-wrap: wrap; gap: 4px 8px; }\n.ep-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }\n.ep-dot[data-state]:not([data-state=ready]) { background: transparent; border: 1px solid currentColor; }\n.ep-pill { background: var(--ep-subtle); color: var(--ep-secondary); border-radius: 4px; padding: 1px 6px; font-size: 11px; }\n.ep-detail, .ep-stats, .ep-commits { overflow: auto; min-width: 0; padding: 20px 26px; overflow-wrap: anywhere; }\n.ep-detail h2 { margin: 6px 0; font-size: 17px; line-height: 1.45; }\n.ep-detail h3, .ep-stats h3 { margin: 18px 0 7px; }\n.ep-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--ep-line); }\n.ep-line, .ep-commit { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--ep-line); }\n.ep-line > :first-child { flex: 1; }\n.ep-notice, .eden-service-loading { padding: 8px 18px; margin: 0; }\n.ep-log-dialog { width: min(760px,92vw); }\n.ep-log { margin: 0; max-height: 55vh; overflow: auto; padding: 14px; border-radius: 7px; background: #18181b; color: #e4e4e7; font: 12px/1.65 ui-monospace, Consolas, monospace; }\n.ep-stats strong { font-size: 23px; }\n.ep-distribution { margin-block: 16px; }\n.ep-distribution label, .ep-group { display: flex; justify-content: space-between; gap: 8px; }\n.ep-track { margin-top: 6px; height: 5px; background: var(--ep-subtle); border-radius: 4px; overflow: hidden; }\n.ep-track > div { height: 100%; background: var(--ep-ink); }\n.ep-group { border-bottom: 1px solid var(--ep-line); padding-bottom: 6px; margin: 0; font-size: 13px; }\n.ep-commits section + section { margin-top: 18px; }\n.ep-commit { display: grid; grid-template-columns: 65px minmax(0,1fr) auto; }\n.ep-commit code, .ep-commit time { font-size: 11px; color: var(--ep-secondary); }\n:is(.eden-service-panel, .ep-log-dialog) :focus-visible { outline: 2px solid var(--ep-ink); outline-offset: -2px; }\n.eden-service-panel .eden-service-back { display: none; }\n@container eden-service-panel (max-width: 650px) {\n  .ep-head, .ep-subbar { padding-inline: 10px; gap: 4px; }\n  .ep-subbar input { margin-block: 4px; }\n  .ep-split { grid-template-columns: 1fr; }\n  .ep-list-pane { border-inline-end: 0; }\n  .ep-split[data-detail-open=true] .ep-list-pane, .ep-split[data-detail-open=false] .ep-detail { display: none; }\n  .ep-split .eden-service-back { display: inline-flex; margin-bottom: 8px; }\n  .ep-week { display: block; overflow: auto; }\n  .ep-stats { border: 0; border-bottom: 1px solid var(--ep-line); }\n  .ep-detail, .ep-stats, .ep-commits { padding: 16px; }\n}\n.eden-service-loading, .eden-service-empty {\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 13px;\n}\n.eden-service-empty {\n  min-height: 148px;\n  padding: 22px 16px;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  gap: 10px;\n  text-align: center;\n  overflow-wrap: anywhere;\n}\n.eden-service-empty strong { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }\n.eden-service-empty p { margin: 0; line-height: 1.55; }\n.eden-service-placeholders {\n  margin-top: 12px;\n  display: grid;\n  grid-template-columns: minmax(170px, .42fr) minmax(0, 1fr);\n  gap: 12px;\n}\n.eden-service-placeholders > div {\n  min-height: 148px;\n  border-radius: 10px;\n  background: var(--dsw-alias-bg-layer-2);\n  border: 1px solid var(--dsw-alias-border-l1);\n}\n.eden-service-dialog { width: min(440px, calc(100vw - 36px)); }\n.eden-service-form { display: grid; gap: 12px; }\n.eden-service-form label { display: grid; gap: 5px; min-width: 0; }\n.eden-service-form label > span:first-child { color: var(--dsw-alias-label-secondary); }\n.eden-service-field {\n  display: block;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  min-height: 32px;\n  padding: 5px 8px;\n  border: 1px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md, 8px);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 13px;\n  line-height: 20px;\n}\n.eden-service-field::placeholder { color: var(--dsw-alias-label-tertiary); }\n.eden-service-field:disabled { opacity: 0.6; }\ntextarea.eden-service-field { min-height: 60px; resize: vertical; }\n:is(.eden-service-panel, [role=\"dialog\"]) .eden-service-field:focus {\n  border-color: var(--dsw-alias-label-primary, #18181b);\n  outline: 2px solid var(--dsw-alias-label-primary, #18181b);\n  outline-offset: -2px;\n}\n.eden-service-form-error {\n  margin: 0;\n  color: var(--dsw-alias-label-primary, #18181b);\n  overflow-wrap: anywhere;\n}\n.eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n\n.zentao-steps { overflow-wrap: anywhere; line-height: 1.7; }\n.zentao-steps table { display: block; overflow: auto; }\n.zentao-image-button { display: inline-flex; max-width: 100%; border: 0; padding: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }\n.zentao-image-button img { object-fit: contain; max-width: 100%; height: auto; max-height: 320px; }\n.zentao-attachment-frame img { max-width: 120px; max-height: 80px; }\n.zentao-attachments { margin-top: 16px; }\n.zentao-attachment-grid, .zentao-history-entry { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }\n.zentao-attachment { display: grid; gap: 3px; }\n.zentao-history-list { list-style: none; margin: 0; padding: 0; }\n.zentao-history-item { margin-block: 10px; border-left: 1px solid var(--ep-line); padding-left: 12px; }\n.zentao-history-entry, .zentao-attachment-name { font-size: 12px; color: var(--ep-secondary); }\n";
-      return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, Pagination, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList };
+      const styles = ".eden-service-panel, .ep-log-dialog {\n  --ep-bg: var(--dsw-alias-bg-base, #fff);\n  --ep-subtle: var(--dsw-alias-bg-layer-2, #f8f8f9);\n  --ep-line: var(--dsw-alias-border-l1, #ebebee);\n  --ep-border: var(--ep-line);\n  --ep-ink: var(--dsw-alias-label-primary, #18181b);\n  --ep-secondary: var(--dsw-alias-label-secondary, #52525b);\n  color: var(--ep-ink);\n  background: var(--ep-bg);\n  font: 13px/1.5 system-ui, sans-serif;\n}\n.eden-service-panel { container: eden-service-panel / inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; }\n.eden-service-panel *, .ep-log-dialog * { box-sizing: border-box; }\n.ep-head, .ep-subbar, .ep-actions, .ep-segment, .ep-tabs, .ep-meta { display: flex; align-items: center; gap: 8px; }\n.ep-head, .ep-subbar { flex: none; flex-wrap: wrap; padding: 0 24px; border-bottom: 1px solid var(--ep-line); }\n.ep-head { min-height: 52px; padding-block: 6px; gap: 12px; }\n.ep-head h1 { font-size: 17px; line-height: 1.3; margin: 0; font-weight: 600; }\n.ep-actions { margin-inline-start: auto; flex-wrap: wrap; }\n.ep-head select, .ep-subbar input, .ep-button {\n  border: 1px solid var(--ep-line); border-radius: 7px; background: var(--ep-bg); color: var(--ep-ink);\n  height: 30px; padding: 0 10px; font: inherit; font-size: 12px;\n}\n.ep-head select { width: 145px; max-width: 100%; background: var(--ep-subtle); }\n.ep-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; cursor: pointer; }\n.ep-button:hover { background: var(--ep-subtle); }\n.ep-button.ep-primary { background: var(--ep-ink); color: var(--ep-bg); border-color: var(--ep-ink); }\n.ep-button:disabled { opacity: .5; cursor: default; }\n.ep-segment { padding: 2px; gap: 1px; border-radius: 7px; background: var(--ep-subtle); }\n.ep-segment button, .ep-tabs button { background: transparent; border: 0; color: var(--ep-secondary); font: inherit; font-size: 12px; cursor: pointer; }\n.ep-segment button { padding: 4px 10px; border-radius: 5px; }\n.ep-segment button[aria-pressed=true] { background: var(--ep-bg); color: var(--ep-ink); }\n.ep-subbar { min-height: 40px; justify-content: space-between; }\n.ep-tabs { gap: 0; }\n.ep-tabs button { height: 39px; padding: 0 9px; border-bottom: 2px solid transparent; }\n.ep-tabs button[aria-pressed=true] { border-bottom-color: var(--ep-ink); color: var(--ep-ink); }\n.ep-tabs small { margin-inline-start: 5px; font-variant-numeric: tabular-nums; }\n.ep-subbar input { width: min(220px,100%); }\n.ep-split, .ep-week { display: grid; grid-template-columns: minmax(200px, min(37%,380px)) minmax(0,1fr); flex: 1; min-height: 0; }\n.ep-week { grid-template-columns: minmax(180px,min(35%,300px)) minmax(0,1fr); }\n.ep-list-pane { display: grid; grid-template-rows: minmax(0,1fr) auto; min-width: 0; min-height: 0; }\n.ep-list-pane, .ep-stats { border-inline-end: 1px solid var(--ep-line); }\n.ep-list, .ep-stats { overflow: auto; }\n.ep-pager { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 38px;\n  padding: 4px 6px; border-top: 1px solid var(--ep-border); color: var(--ep-secondary); font-size: 12px; }\n.ep-pager span { text-align: center; line-height: 1.2; font-variant-numeric: tabular-nums; }\n.ep-pager .ep-button { flex: none; height: 26px; padding-inline: 5px; }\n.ep-pager .ep-button[aria-disabled=true] { opacity: .5; cursor: default; background: var(--ep-bg); }\n.ep-row { display: grid; gap: 5px; width: 100%; padding: 11px 18px; background: transparent; color: inherit; font: inherit;\n  text-align: start; cursor: pointer; border: 0; border-bottom: 1px solid var(--ep-line); overflow-wrap: anywhere; }\n.ep-row:hover, .ep-row[aria-pressed=true] { background: var(--ep-subtle); }\n.ep-row[aria-pressed=true] { box-shadow: inset 2px 0 var(--ep-ink); }\n.ep-row strong { font-weight: 550; }\n.ep-meta, .ep-notice, .ep-detail h3, .ep-stats h3 { color: var(--ep-secondary); font-size: 12px; }\n.ep-meta { flex-wrap: wrap; gap: 4px 8px; }\n.ep-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }\n.ep-dot[data-state]:not([data-state=ready]) { background: transparent; border: 1px solid currentColor; }\n.ep-pill { background: var(--ep-subtle); color: var(--ep-secondary); border-radius: 4px; padding: 1px 6px; font-size: 11px; }\n.ep-detail, .ep-stats, .ep-commits { overflow: auto; min-width: 0; padding: 20px 26px; overflow-wrap: anywhere; }\n.ep-detail h2 { margin: 6px 0; font-size: 17px; line-height: 1.45; }\n.ep-detail h3, .ep-stats h3 { margin: 18px 0 7px; }\n.ep-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--ep-line); }\n.ep-line, .ep-commit { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--ep-line); }\n.ep-line > :first-child { flex: 1; }\n.ep-notice, .eden-service-loading { padding: 8px 18px; margin: 0; }\n.ep-log-dialog { width: min(760px,92vw); }\n.ep-log { margin: 0; max-height: 55vh; overflow: auto; padding: 14px; border-radius: 7px; background: #18181b; color: #e4e4e7; font: 12px/1.65 ui-monospace, Consolas, monospace; }\n.ep-stats strong { font-size: 23px; }\n.ep-distribution { margin-block: 16px; }\n.ep-distribution label, .ep-group { display: flex; justify-content: space-between; gap: 8px; }\n.ep-track { margin-top: 6px; height: 5px; background: var(--ep-subtle); border-radius: 4px; overflow: hidden; }\n.ep-track > div { height: 100%; background: var(--ep-ink); }\n.ep-group { border-bottom: 1px solid var(--ep-line); padding-bottom: 6px; margin: 0; font-size: 13px; }\n.ep-commits section + section { margin-top: 18px; }\n.ep-commit { display: grid; grid-template-columns: 65px minmax(0,1fr) auto; }\n.ep-commit code, .ep-commit time { font-size: 11px; color: var(--ep-secondary); }\n:is(.eden-service-panel, .ep-log-dialog) :focus-visible { outline: 2px solid var(--ep-ink); outline-offset: -2px; }\n.eden-service-panel .eden-service-back { display: none; }\n@container eden-service-panel (max-width: 650px) {\n  .ep-head, .ep-subbar { padding-inline: 10px; gap: 4px; }\n  .ep-subbar input { margin-block: 4px; }\n  .ep-split { grid-template-columns: 1fr; }\n  .ep-list-pane { border-inline-end: 0; }\n  .ep-split[data-detail-open=true] .ep-list-pane, .ep-split[data-detail-open=false] .ep-detail { display: none; }\n  .ep-split .eden-service-back { display: inline-flex; margin-bottom: 8px; }\n  .ep-week { display: block; overflow: auto; }\n  .ep-stats { border: 0; border-bottom: 1px solid var(--ep-line); }\n  .ep-detail, .ep-stats, .ep-commits { padding: 16px; }\n}\n.eden-service-loading, .eden-service-empty {\n  min-width: 0;\n  color: var(--dsw-alias-label-secondary);\n  font-size: 13px;\n}\n.eden-service-empty {\n  min-height: 148px;\n  padding: 22px 16px;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  gap: 10px;\n  text-align: center;\n  overflow-wrap: anywhere;\n}\n.eden-service-empty strong { color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; }\n.eden-service-empty p { margin: 0; line-height: 1.55; }\n.eden-service-placeholders {\n  margin-top: 12px;\n  display: grid;\n  grid-template-columns: minmax(170px, .42fr) minmax(0, 1fr);\n  gap: 12px;\n}\n.eden-service-placeholders > div {\n  min-height: 148px;\n  border-radius: 10px;\n  background: var(--dsw-alias-bg-layer-2);\n  border: 1px solid var(--dsw-alias-border-l1);\n}\n.eden-service-dialog { width: min(440px, calc(100vw - 36px)); }\n.eden-service-form { display: grid; gap: 12px; }\n.eden-service-form label { display: grid; gap: 5px; min-width: 0; }\n.eden-service-form label > span:first-child { color: var(--dsw-alias-label-secondary); }\n.eden-service-field {\n  display: block;\n  box-sizing: border-box;\n  width: 100%;\n  min-width: 0;\n  min-height: 32px;\n  padding: 5px 8px;\n  border: 1px solid var(--dsw-alias-border-l4);\n  border-radius: var(--dsw-radius-md, 8px);\n  background: var(--dsw-alias-bg-layer-1);\n  color: var(--dsw-alias-label-primary);\n  font: inherit;\n  font-size: 13px;\n  line-height: 20px;\n}\n.eden-service-field::placeholder { color: var(--dsw-alias-label-tertiary); }\n.eden-service-field:disabled { opacity: 0.6; }\ntextarea.eden-service-field { min-height: 60px; resize: vertical; }\n:is(.eden-service-panel, [role=\"dialog\"]) .eden-service-field:focus {\n  border-color: var(--dsw-alias-label-primary, #18181b);\n  outline: 2px solid var(--dsw-alias-label-primary, #18181b);\n  outline-offset: -2px;\n}\n.eden-service-form-error {\n  margin: 0;\n  color: var(--dsw-alias-label-primary, #18181b);\n  overflow-wrap: anywhere;\n}\n.eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n\n.ep-viewer-backdrop {\n  position: fixed;\n  inset: 0;\n  z-index: 9999;\n  box-sizing: border-box;\n  width: 100%;\n  height: 100%;\n  max-width: none;\n  max-height: none;\n  margin: 0;\n  padding: 0;\n  border: 0;\n  overflow: hidden;\n  overscroll-behavior: contain;\n  background: rgba(9, 9, 11, 0.84);\n  color: #fff;\n  user-select: none;\n}\n.ep-viewer-backdrop[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; }\n.ep-viewer-backdrop::backdrop { background: transparent; }\n.ep-viewer-stage {\n  display: grid;\n  grid-template: minmax(0, 1fr) / minmax(0, 1fr);\n  place-items: center;\n  overflow: hidden;\n  padding: min(calc(var(--dsh-frame-chrome-top, 0px) + 50px), 23vh) min(24px, 4vw);\n  touch-action: none;\n}\n.ep-viewer-img {\n  display: block;\n  max-width: none;\n  max-height: none;\n  cursor: grab;\n  will-change: transform;\n}\n.ep-viewer-stage[data-dragging], .ep-viewer-stage[data-dragging] .ep-viewer-img { cursor: grabbing; }\n.ep-viewer-bar, .ep-viewer-close {\n  border: 1px solid rgba(255, 255, 255, 0.24);\n  border-radius: 999px;\n  background: rgba(24, 24, 27, 0.96);\n  -webkit-app-region: no-drag;\n}\n.ep-viewer-bar {\n  display: flex;\n  flex-wrap: wrap;\n  justify-content: center;\n  gap: 2px;\n  width: max-content;\n  max-width: calc(100% - 16px);\n  margin: 0 auto max(12px, env(safe-area-inset-bottom));\n  padding: 4px;\n}\n.ep-viewer-backdrop .ep-viewer-close {\n  position: absolute;\n  top: calc(var(--dsh-frame-chrome-top, 0px) + 12px);\n  right: max(12px, env(safe-area-inset-right));\n  z-index: 1;\n}\n.ep-viewer-bar button, .ep-viewer-backdrop .ep-viewer-close {\n  display: grid;\n  place-items: center;\n  min-width: 36px;\n  height: 36px;\n  padding: 0 6px;\n  border-radius: 999px;\n  color: inherit;\n  font: inherit;\n  font-size: 13px;\n  font-variant-numeric: tabular-nums;\n  cursor: pointer;\n}\n.ep-viewer-bar button { border: 0; background: transparent; }\n.ep-viewer-bar .ep-viewer-percent { min-width: 52px; }\n.ep-viewer-backdrop button:hover:not(:disabled) { background-color: #3f3f46; }\n.ep-viewer-backdrop button:disabled { opacity: 0.45; cursor: default; }\n.ep-viewer-backdrop button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }\n\n.zentao-steps { overflow-wrap: anywhere; line-height: 1.7; }\n.zentao-steps table { display: block; overflow: auto; }\n.zentao-image-button { display: inline-flex; max-width: 100%; border: 0; padding: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }\n.zentao-image-button img { object-fit: contain; max-width: 100%; height: auto; max-height: 320px; }\n.zentao-attachment-frame img { max-width: 120px; max-height: 80px; }\n.zentao-attachments { margin-top: 16px; }\n.zentao-attachment-grid, .zentao-history-entry { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }\n.zentao-attachment { display: grid; gap: 3px; }\n.zentao-history-list { list-style: none; margin: 0; padding: 0; }\n.zentao-history-item { margin-block: 10px; border-left: 1px solid var(--ep-line); padding-left: 12px; }\n.zentao-history-entry, .zentao-attachment-name { font-size: 12px; color: var(--ep-secondary); }\n";
+      return { words, Icon, Field, Modal, DiscussInChat, openChatWithPrompt, Segment, BrowseBar, Pagination, useRead, ReadState, useConnection, PanelHeader, ConnectionState, EmptyState, ConnectionForm, BackToList,
+        ImageViewer, clampViewerZoom, zoomViewerAt, nextDoubleClickScale };
     }
     const panel = createPanelUI(React, primitives, "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 12l3 3 5-6");
     const h = React.createElement;
@@ -402,6 +584,11 @@ window.__ModuleLoader__.load({
       'image.open': '预览图片：{name}',
       'image.preview': '图片预览',
       'image.close': '关闭图片预览',
+      'image.zoomIn': '放大',
+      'image.zoomOut': '缩小',
+      'image.reset': '重置为适应窗口',
+      'image.actualSize': '原始像素尺寸',
+      'image.rotate': '顺时针旋转 90°',
       'image.failed': '图片加载失败',
       'error.title': '无法加载禅道数据',
       'error.notConfigured': '尚未配置禅道连接，请点击右上角「连接」填写地址和账号',
@@ -498,6 +685,11 @@ window.__ModuleLoader__.load({
       'image.open': 'Preview image: {name}',
       'image.preview': 'Image preview',
       'image.close': 'Close image preview',
+      'image.zoomIn': 'Zoom in',
+      'image.zoomOut': 'Zoom out',
+      'image.reset': 'Reset to fit',
+      'image.actualSize': 'Actual pixel size',
+      'image.rotate': 'Rotate 90° clockwise',
       'image.failed': 'Could not load image',
       'error.title': 'Cannot load ZenTao data',
       'error.notConfigured': 'No ZenTao connection configured — click "Connect" to fill in the server URL and account',
@@ -673,9 +865,13 @@ window.__ModuleLoader__.load({
           onLoad: () => setStatus('ready'),
           onError: () => setStatus('failed'),
         })),
-        open ? h(ImageLightbox, {
-          src, alt, labels: { dialog: t('image.preview'), close: t('image.close') }, onClose: closePreview,
-        }) : null,
+        open ? createPortal(h(panel.ImageViewer, {
+          key: src, src, alt, onClose: closePreview,
+          labels: {
+            dialog: t('image.preview'), close: t('image.close'), zoomIn: t('image.zoomIn'), zoomOut: t('image.zoomOut'),
+            reset: t('image.reset'), actualSize: t('image.actualSize'), rotate: t('image.rotate'),
+          },
+        }), document.body) : null,
       );
     }
 

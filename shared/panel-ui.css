@@ -150,6 +150,83 @@ textarea.eden-service-field { min-height: 60px; resize: vertical; }
 }
 .eden-service-form-switch { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
+.ep-viewer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(9, 9, 11, 0.84);
+  color: #fff;
+  user-select: none;
+}
+.ep-viewer-backdrop[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.ep-viewer-backdrop::backdrop { background: transparent; }
+.ep-viewer-stage {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+  padding: min(calc(var(--dsh-frame-chrome-top, 0px) + 50px), 23vh) min(24px, 4vw);
+  touch-action: none;
+}
+.ep-viewer-img {
+  display: block;
+  max-width: none;
+  max-height: none;
+  cursor: grab;
+  will-change: transform;
+}
+.ep-viewer-stage[data-dragging], .ep-viewer-stage[data-dragging] .ep-viewer-img { cursor: grabbing; }
+.ep-viewer-bar, .ep-viewer-close {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(24, 24, 27, 0.96);
+  -webkit-app-region: no-drag;
+}
+.ep-viewer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  margin: 0 auto max(12px, env(safe-area-inset-bottom));
+  padding: 4px;
+}
+.ep-viewer-backdrop .ep-viewer-close {
+  position: absolute;
+  top: calc(var(--dsh-frame-chrome-top, 0px) + 12px);
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 1;
+}
+.ep-viewer-bar button, .ep-viewer-backdrop .ep-viewer-close {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.ep-viewer-bar button { border: 0; background: transparent; }
+.ep-viewer-bar .ep-viewer-percent { min-width: 52px; }
+.ep-viewer-backdrop button:hover:not(:disabled) { background-color: #3f3f46; }
+.ep-viewer-backdrop button:disabled { opacity: 0.45; cursor: default; }
+.ep-viewer-backdrop button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+
 .zentao-steps { overflow-wrap: anywhere; line-height: 1.7; }
 .zentao-steps table { display: block; overflow: auto; }
 .zentao-image-button { display: inline-flex; max-width: 100%; border: 0; padding: 0; background: transparent; cursor: zoom-in; vertical-align: middle; }

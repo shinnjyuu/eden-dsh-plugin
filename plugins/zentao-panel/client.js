@@ -2,8 +2,9 @@ window.__ModuleLoader__.load({
   id: '@local/zentao-panel',
   factory(require) {
     const React = require('react');
+    const { createPortal } = require('react-dom');
     const primitives = require('@deepseek-ai/dsh-client-ui-primitives/client');
-    const { Button, ImageLightbox, Switch } = primitives;
+    const { Button, Switch } = primitives;
     // @eden-panel-ui
     const h = React.createElement;
 
@@ -86,6 +87,11 @@ window.__ModuleLoader__.load({
       'image.open': '预览图片：{name}',
       'image.preview': '图片预览',
       'image.close': '关闭图片预览',
+      'image.zoomIn': '放大',
+      'image.zoomOut': '缩小',
+      'image.reset': '重置为适应窗口',
+      'image.actualSize': '原始像素尺寸',
+      'image.rotate': '顺时针旋转 90°',
       'image.failed': '图片加载失败',
       'error.title': '无法加载禅道数据',
       'error.notConfigured': '尚未配置禅道连接，请点击右上角「连接」填写地址和账号',
@@ -182,6 +188,11 @@ window.__ModuleLoader__.load({
       'image.open': 'Preview image: {name}',
       'image.preview': 'Image preview',
       'image.close': 'Close image preview',
+      'image.zoomIn': 'Zoom in',
+      'image.zoomOut': 'Zoom out',
+      'image.reset': 'Reset to fit',
+      'image.actualSize': 'Actual pixel size',
+      'image.rotate': 'Rotate 90° clockwise',
       'image.failed': 'Could not load image',
       'error.title': 'Cannot load ZenTao data',
       'error.notConfigured': 'No ZenTao connection configured — click "Connect" to fill in the server URL and account',
@@ -357,9 +368,13 @@ window.__ModuleLoader__.load({
           onLoad: () => setStatus('ready'),
           onError: () => setStatus('failed'),
         })),
-        open ? h(ImageLightbox, {
-          src, alt, labels: { dialog: t('image.preview'), close: t('image.close') }, onClose: closePreview,
-        }) : null,
+        open ? createPortal(h(panel.ImageViewer, {
+          key: src, src, alt, onClose: closePreview,
+          labels: {
+            dialog: t('image.preview'), close: t('image.close'), zoomIn: t('image.zoomIn'), zoomOut: t('image.zoomOut'),
+            reset: t('image.reset'), actualSize: t('image.actualSize'), rotate: t('image.rotate'),
+          },
+        }), document.body) : null,
       );
     }
 
