@@ -267,3 +267,50 @@ export function renderReport(input) {
   blocks.push(footer);
   return blocks.join('\n\n');
 }
+
+/** Attribute each SHA to the first matching source in configured order. */
+export function groupCollection(sources, results, range, author, mapping) {
+  const grouped = new Map();
+  const seen = new Set();
+  const failedRepositories = [];
+  let repositoriesActive = 0;
+  let repositoriesChecked = 0;
+  const summaries = sources.map(({ id, name, provider }, i) => {
+    const { repositories, checked, failed } = results[i];
+    let count = 0;
+    repositoriesChecked += checked;
+    failedRepositories.push(...failed.map(item => ({ ...item, sourceId: id, sourceName: name })));
+    for (const repo of repositories) {
+      const commits = repo.commits.filter(commit => {
+        const sha = commit.sha.toLowerCase();
+        if (seen.has(sha)) return false;
+        seen.add(sha);
+        return true;
+      });
+      if (!commits.length) continue;
+      repositoriesActive++;
+      const logical = logicalName(repo.path, mapping);
+      const group = grouped.get(logical.name) ?? { ...logical, commits: 0, repositories: [] };
+      group.repositories.push({ ...repo, sourceId: id, provider, commits });
+      group.commits += commits.length;
+      count += commits.length;
+      grouped.set(group.name, group);
+    }
+    return { id, name, provider, commits: count, status: failed.length ? (repositories.length ? 'partial' : 'error') : 'ok',
+      error: failed[0]?.message ?? null };
+  });
+  const shares = allocatePercentages(Object.fromEntries([...grouped.values()].map(g => [g.name, g.commits])));
+  const projects = [...grouped.values()].map(g => ({ ...g, percentage: shares[g.name] }))
+    .sort((a, b) => b.percentage - a.percentage || b.commits - a.commits);
+  const incomplete = failedRepositories.length > 0;
+  const value = { range, projects, sources: summaries, totalCommits: seen.size, repositoriesChecked, repositoriesActive,
+    incomplete, complete: !incomplete, failedRepositories,
+    warnings: failedRepositories.map(f => (f.sourceName === f.repository ? f.sourceName : f.sourceName + ' · ' + f.repository) + '：' + f.message),
+    unmatchedRepositories: [...new Set(projects.filter(p => !p.mapped).flatMap(p => p.repositories.map(r => r.path)))],
+    inactiveProjects: incomplete ? [] : knownProjects(mapping).filter(name => !grouped.has(name)) };
+  if (sources.length === 1) {
+    const [source] = sources;
+    value.me = { account: source.account, username: source.username, email: author.join(',') || source.commitEmails.join(',') || source.commitEmail };
+  }
+  return value;
+}

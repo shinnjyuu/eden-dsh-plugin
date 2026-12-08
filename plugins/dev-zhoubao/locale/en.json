@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Weekly report",
-    "description": "Browse weekly GitLab commits and prepare a report in Work chat."
+    "description": "Browse commits from local Git and connected hosting platforms and prepare a weekly report in Work chat."
   }
 }

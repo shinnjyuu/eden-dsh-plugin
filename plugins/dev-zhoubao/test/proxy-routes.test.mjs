@@ -1,87 +1,8 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { apply } from '../index.js';
-
-const owner = { principal: { kind: 'owner' } };
-const exec = () => ({ agent: { session: { id: 'fixture' } }, callId: randomUUID(), signal: new AbortController().signal });
-
-function host(credentials) {
-  const tools = new Map();
-  const commands = new Map();
-  const sections = [];
-  let route;
-  apply({
-    effect: fn => fn(),
-    inject: (_names, callback) => callback({
-      effect: fn => fn(),
-      systemPrompt: {
-        section(section) {
-          sections.push(section);
-          return () => {};
-        },
-      },
-    }),
-    skills: { register(skill) { sections.push(skill); } },
-    credentials,
-    webServer: {
-      register(value) {
-        route = value;
-        return () => {};
-      },
-    },
-    tools: {
-      register(definition) {
-        tools.set(definition.name, definition);
-        return () => {};
-      },
-    },
-    commands: {
-      register(definition) {
-        commands.set(definition.name, definition);
-        return () => {};
-      },
-    },
-  });
-  return {
-    tools,
-    commands,
-    sections,
-    route,
-    auth: route.auth,
-    async request(action, args = {}, peer = owner) {
-      const request = Readable.from([Buffer.from(JSON.stringify({ action, args }))]);
-      request.method = 'POST';
-      request.headers = { 'content-type': 'application/json' };
-      const response = new EventEmitter();
-      response.setHeader = () => {};
-      response.end = value => {
-        response.body = JSON.parse(value);
-        response.writableFinished = true;
-      };
-      await route.handler(request, response, peer);
-      return { status: response.statusCode, ...response.body };
-    },
-  };
-}
-
-function memoryStore() {
-  return {
-    stored: undefined,
-    async readRecord() {
-      return this.stored;
-    },
-    async modifyRecord(_key, mutate) {
-      this.stored = await mutate(this.stored);
-      return this.stored;
-    },
-    async deleteRecord() {
-      this.stored = undefined;
-    },
-  };
-}
+import { exec, host, memoryStore, owner } from './host.mjs';
 
 function commit(seed, title, email = 'huang@example.com') {
   return {
@@ -230,12 +151,12 @@ test('the proxy is owner-only, sealed at rest, and groups commits into shares', 
       [21, [commit('e', 'feat: 桥梁智能体')]],
       [22, [commit('f', 'docs: 说明')]],
     ]);
-    const ok = await server.request('collect', { since: '2026-11-30', until: '2026-12-04' });
+    const ok = await server.request('collect', { refresh: true, since: '2026-11-30', until: '2026-12-04' });
     assert.deepEqual(ok.value.unmatchedRepositories, ['loose/repo']);
     assert.equal(ok.value.projects.find(project => project.name === 'loose/repo').mapped, false);
 
     gitlab.failProjects = new Set([21]);
-    const partial = await server.request('collect', { since: '2026-11-30', until: '2026-12-04' });
+    const partial = await server.request('collect', { refresh: true, since: '2026-11-30', until: '2026-12-04' });
     gitlab.failProjects = new Set();
     assert.equal(partial.value.complete, false);
     assert.equal(partial.value.failedRepositories[0].repository, 'spom-ai/spom-magic-cube');
@@ -279,7 +200,7 @@ test('the proxy is owner-only, sealed at rest, and groups commits into shares', 
 
   await t.test('logging out drops the grant and the tools stop working', async () => {
     assert.equal((await server.request('logout')).value.configured, false);
-    assert.equal(credentials.stored, undefined);
+    assert.deepEqual((await server.request('list')).value, []);
     assert.equal((await server.request('collect', { since: '2026-11-30', until: '2026-12-04' })).code, 'not-configured');
     await assert.rejects(server.tools.get('gitlab_collect').execute({}, exec()), { code: 'not-configured' });
   });

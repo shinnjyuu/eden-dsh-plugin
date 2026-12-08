@@ -1,38 +1,5 @@
-/**
- * Read-only GitLab REST helpers: URL validation, OAuth password/refresh
- * exchange, and the paginated endpoints a weekly report needs. Authentication
- * state lives in connection.js; every function here takes an injected
- * `request` or `fetchImpl` so the rules stay testable without a server.
- */
-
-const DEFAULT_TIMEOUT_MS = 30_000;
-
-export class GitLabError extends Error {
-  constructor(code, message, options) {
-    super(message, options);
-    this.name = 'GitLabError';
-    this.code = code;
-  }
-}
-
-export function normalizeBaseURL(value) {
-  const raw = String(value ?? '').trim();
-  if (!raw) throw new GitLabError('bad-request', '请填写 GitLab 地址');
-  let url;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new GitLabError('bad-request', 'GitLab 地址不是有效的 URL');
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new GitLabError('bad-request', 'GitLab 地址必须以 http:// 或 https:// 开头');
-  }
-  if (url.username || url.password || url.search || url.hash) {
-    throw new GitLabError('bad-request', 'GitLab 地址不能包含账号、查询参数或片段');
-  }
-  const path = url.pathname.replace(/\/+$/u, '');
-  return url.origin + path;
-}
+import { RepositoryError as GitLabError, httpRequest, readBody } from './repository.js';
+export { RepositoryError as GitLabError, normalizeBaseURL, httpRequest, readBody } from './repository.js';
 
 function query(params) {
   const search = new URLSearchParams();
@@ -40,53 +7,6 @@ function query(params) {
     if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
   }
   return search.toString();
-}
-
-export async function readBody(response, as = 'json') {
-  if (response.status >= 300 && response.status < 400) {
-    throw new GitLabError('redirect', 'GitLab 入口发生了跳转，请填写 API 的实际地址');
-  }
-  if (response.status === 401) throw new GitLabError('login-required', 'GitLab 登录信息无效或已过期');
-  if (response.status === 403) throw new GitLabError('forbidden', '当前 GitLab 账号没有读取该内容的权限');
-  if (response.status === 404) throw new GitLabError('not-found', 'GitLab 上不存在该资源');
-  if (!response.ok) throw new GitLabError('upstream', `GitLab 返回 HTTP ${response.status}`);
-  const text = await response.text();
-  if (as === 'text') return text;
-  if (text === '') return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new GitLabError('upstream', 'GitLab 返回的内容不是有效 JSON');
-  }
-}
-
-/**
- * One HTTP round trip with a hard timeout, redirects refused and bounded error
- * text: response bodies never reach the caller unless they parse as JSON.
- */
-export async function httpRequest(baseURL, path, options = {}) {
-  const {
-    method = 'GET', token, authMode = 'bearer', body, contentType,
-    as = 'json', signal, fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS,
-  } = options;
-  const headers = { accept: as === 'json' ? 'application/json' : 'text/plain' };
-  if (token) {
-    if (authMode === 'pat') headers['private-token'] = token;
-    else headers.authorization = `Bearer ${token}`;
-  }
-  if (contentType) headers['content-type'] = contentType;
-  const timeout = AbortSignal.timeout(timeoutMs);
-  const composed = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
-  let response;
-  try {
-    response = await fetchImpl(baseURL + path, { method, headers, body, signal: composed, redirect: 'manual' });
-  } catch (error) {
-    signal?.throwIfAborted();
-    if (error?.name === 'TimeoutError') throw new GitLabError('timeout', 'GitLab 响应超时，请稍后再试');
-    if (error?.name === 'AbortError') throw new GitLabError('cancelled', 'GitLab 请求已取消');
-    throw new GitLabError('unreachable', '无法连接 GitLab，请检查服务器地址和网络');
-  }
-  return response;
 }
 
 export function oauthTokens(data) {

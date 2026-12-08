@@ -1,17 +1,17 @@
 {
   "name": "@local/dev-zhoubao",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "engines": {
     "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
   },
   "scripts": {
-    "test": "node --test test/range.test.mjs test/percent.test.mjs test/proxy-routes.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "license": "GPL-3.0-only",
   "author": "神兽",
   "private": true,
   "type": "module",
-  "description": "GitLab commit browser and weekly report workflow for Eden Work",
+  "description": "Multi-source Git commit browser and weekly report workflow for Eden Work",
   "exports": {
     ".": "./index.js",
     "./client": "./client.bundle.js",
@@ -22,6 +22,9 @@
   "files": [
     "index.js",
     "gitlab.js",
+    "repository.js",
+    "providers.js",
+    "local-git.js",
     "connection.js",
     "weekly.js",
     "projects.json",

@@ -1,15 +1,17 @@
 import { readFile } from 'node:fs/promises';
 import { createConnections } from './connection.js';
-import { GitLabError, collectPages, createEndpoints } from './gitlab.js';
+import { RepositoryError, sourceFailure, stringList } from './repository.js';
+import { collectRemote, remoteDiff, remoteFile } from './providers.js';
+import { collectLocal, localDiff, localDirectory, localFile } from './local-git.js';
 import {
-  allocatePercentages, knownProjects, logicalName, renderReport, resolveRange, todayInZone,
+  groupCollection, renderReport, resolveRange, todayInZone,
 } from './weekly.js';
 
 const name = 'dev-zhoubao';
 const inject = ['webServer', 'credentials', 'skills', 'tools'];
 const routePath = '/dev-zhoubao/api';
 const maxRequestBytes = 64 * 1024;
-/** Per-process tool budget, so an agent loop cannot hammer the GitLab instance. */
+/** Per-process tool budget, so an agent loop cannot exhaust remote API quotas. */
 const toolBudget = { windowMs: 60 * 60 * 1000, max: 240 };
 const limits = {
   projectPages: 8,
@@ -39,7 +41,7 @@ async function readRequest(req) {
     size += chunk.byteLength;
     if (size > maxRequestBytes) {
       req.resume();
-      throw new GitLabError('bad-request', '开发周报请求体过大');
+      throw new RepositoryError('bad-request', '开发周报请求体过大');
     }
     chunks.push(chunk);
   }
@@ -47,31 +49,27 @@ async function readRequest(req) {
   try {
     body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
-    throw new GitLabError('bad-request', '开发周报请求需要 JSON 数据');
+    throw new RepositoryError('bad-request', '开发周报请求需要 JSON 数据');
   }
   if (!body || typeof body.action !== 'string'
     || (body.args !== undefined && (!body.args || typeof body.args !== 'object' || Array.isArray(body.args)))) {
-    throw new GitLabError('bad-request', '开发周报请求格式无效');
+    throw new RepositoryError('bad-request', '开发周报请求格式无效');
   }
   return body;
 }
 
 function explain(error) {
-  if (error instanceof GitLabError) return error;
-  if (error instanceof RangeError) return new GitLabError('bad-request', error.message);
-  if (error?.name === 'TimeoutError') return new GitLabError('timeout', 'GitLab 响应超时，请稍后再试');
-  if (error?.name === 'AbortError') return new GitLabError('cancelled', 'GitLab 请求已取消');
-  return new GitLabError('unavailable', '无法读取 GitLab，请检查地址和网络后重试');
+  if (error instanceof RepositoryError) return error;
+  if (error instanceof RangeError) return new RepositoryError('bad-request', error.message);
+  if (error?.name === 'TimeoutError') return new RepositoryError('timeout', '仓库响应超时，请稍后再试');
+  if (error?.name === 'AbortError') return new RepositoryError('cancelled', '仓库请求已取消');
+  return new RepositoryError('unavailable', '无法读取仓库，请检查地址和网络后重试');
 }
 
 function positiveInteger(value, label) {
   const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new GitLabError('bad-request', `${label} 必须是正整数`);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new RepositoryError('bad-request', `${label} 必须是正整数`);
   return parsed;
-}
-
-function trimMessage(value, max = limits.messageChars) {
-  return String(value ?? '').replace(/\s+/gu, ' ').trim().slice(0, max);
 }
 
 function rangeFrom(args) {
@@ -84,7 +82,7 @@ function rangeFrom(args) {
 
 export function apply(ctx) {
   const connections = createConnections(ctx.credentials);
-  const endpoints = createEndpoints((path, options) => connections.api(path, options));
+  const cache = new Map();
   const callTimes = [];
 
   function budgetExceeded() {
@@ -95,146 +93,85 @@ export function apply(ctx) {
     return false;
   }
 
-  async function checkConnection(signal) {
-    const info = await connections.status();
-    if (!info.configured) return { status: 'unconfigured', message: info.recoveryMessage };
-    try {
-      const me = await connections.api('/api/v4/user', { signal });
-      if (!me || typeof me.username !== 'string') throw new GitLabError('upstream', 'GitLab 没有返回账号信息');
-      return { status: 'ready', connection: info };
-    } catch (error) {
-      const problem = explain(error);
-      return {
-        status: problem.code === 'login-required' ? 'needs-auth' : 'error',
-        connection: info,
-        message: problem.message,
-      };
-    }
+  async function enabledSources(id) {
+    const { sources, revision } = await connections.snapshot();
+    if (id && !sources.some(s => s.id === id)) throw new RepositoryError('not-found', '仓库源不存在');
+    const enabled = sources.filter(s => s.enabled && (!id || s.id === id));
+    if (!enabled.length) throw new RepositoryError('not-configured', '请在仓库配置中添加或启用仓库源');
+    return { sources: enabled, revision };
   }
 
   async function collect(args, signal) {
-    const connection = await connections.get();
+    const { sources, revision } = await enabledSources(args.sourceId);
     const range = rangeFrom(args);
-    const email = String(args.author ?? '').trim() || connection.commitEmail || '';
-    if (!email || !email.includes('@')) {
-      throw new GitLabError('commit-email-missing', '无法确定你的提交邮箱：请在面板的连接设置里填写提交邮箱');
-    }
-    const sinceIso = `${range.since}T00:00:00.000+08:00`;
-    const untilIso = `${range.until}T23:59:59.999+08:00`;
-    const sinceEpoch = Date.parse(sinceIso);
-
-    const projectRows = [];
-    let projectLimit = false;
-    for (let page = 1; page <= limits.projectPages; page += 1) {
-      const batch = await endpoints.projects({
-        membership: true, simple: true, per_page: limits.pageSize, page,
-        order_by: 'last_activity_at', sort: 'desc',
-      }, { signal });
-      if (!Array.isArray(batch)) throw new GitLabError('upstream', 'GitLab 项目列表没有返回数组');
-      projectRows.push(...batch);
-      if (batch.length < limits.pageSize) break;
-      const oldest = batch.reduce((min, row) => {
-        const value = Date.parse(row.last_activity_at ?? '');
-        return Number.isFinite(value) && (min === null || value < min) ? value : min;
-      }, null);
-      if (oldest !== null && oldest < sinceEpoch) break;
-      if (page === limits.projectPages) projectLimit = true;
-    }
-
-    const candidates = [...new Map(projectRows.map(p => [p.id, p])).values()]
-      .filter(row => {
-        const value = Date.parse(row.last_activity_at ?? '');
-        return !Number.isFinite(value) || value >= sinceEpoch;
-      });
-    const active = candidates.slice(0, limits.commitQueries);
-
-    const grouped = new Map();
-    const failed = candidates.slice(limits.commitQueries).map(project => ({
-      repository: project.path_with_namespace, code: 'query-limit', message: '达到仓库读取上限',
-    }));
-    if (projectLimit) failed.push({ repository: '项目列表后续页', code: 'page-limit', message: '达到项目分页上限' });
-    const failedGroups = new Set(failed.map(item => logicalName(item.repository, mapping).name));
-    const unmatched = new Set();
-    let activeRepositories = 0;
-
-    for (const project of active) {
-      signal?.throwIfAborted();
-      const repo = String(project.path_with_namespace ?? '');
-      const logical = logicalName(repo, mapping);
-      let rows;
-      try {
-        rows = await collectPages(
-          page => endpoints.commits(project.id, {
-            since: sinceIso, until: untilIso, all: true, author: email, per_page: limits.pageSize, page,
-          }, { signal }),
-          { pageSize: limits.pageSize, maxPages: limits.commitPages },
-        );
-      } catch (error) {
-        signal?.throwIfAborted();
-        const problem = explain(error);
-        failed.push({ repository: repo, code: problem.code, message: problem.message });
-        failedGroups.add(logical.name);
-        continue;
+    const author = stringList(args.author, ',').map(s => s.toLowerCase());
+    const key = JSON.stringify([revision, range, author, sources.map(s => s.id)]);
+    const cached = cache.get(key);
+    if (args.refresh !== true && cached?.expires > Date.now()) return cached.value;
+    for (const [k, item] of cache) if ((item.expires && item.expires <= Date.now()) || item.revision !== revision) cache.delete(k);
+    if (cache.size >= 32) cache.delete(cache.keys().next().value);
+    const entry = { revision, expires: 0 };
+    cache.set(key, entry);
+    const query = { since: range.since + 'T00:00:00.000+08:00', until: range.until + 'T23:59:59.999+08:00', author };
+    const results = [];
+    let next = 0;
+    async function worker() {
+      while (next < sources.length) {
+        const i = next++;
+        const source = sources[i];
+        try {
+          signal?.throwIfAborted();
+          const request = (path, opts) => connections.api(source.id, path, opts, revision);
+          results[i] = source.provider === 'local' ? await collectLocal(source, query, limits, signal)
+            : await collectRemote(source, request, query, limits, signal);
+        } catch (error) {
+          signal?.throwIfAborted();
+          results[i] = { repositories: [], checked: 0, failed: [sourceFailure(error, source.name)] };
+        }
       }
-      const seen = new Set();
-      const commits = [];
-      for (const row of rows) {
-        if (String(row.author_email ?? '').trim().toLowerCase() !== email.toLowerCase()) continue;
-        const sha = String(row.id ?? '');
-        if (!sha || seen.has(sha)) continue;
-        seen.add(sha);
-        commits.push({
-          sha,
-          shortId: sha.slice(0, 8),
-          title: trimMessage(row.title, 200),
-          message: trimMessage(row.message),
-          authoredDate: row.authored_date ?? row.committed_date ?? null,
-          webUrl: typeof row.web_url === 'string' ? row.web_url : null,
-        });
-      }
-      if (commits.length === 0) continue;
-      activeRepositories += 1;
-      if (!logical.mapped) unmatched.add(repo);
-      const group = grouped.get(logical.name)
-        ?? { name: logical.name, mapped: logical.mapped, commits: 0, repositories: [] };
-      group.commits += commits.length;
-      group.repositories.push({ id: project.id, path: repo, commits });
-      grouped.set(logical.name, group);
     }
+    await Promise.all(Array.from({ length: Math.min(3, sources.length) }, worker));
+    connections.assertRevision(revision);
+    const value = groupCollection(sources, results, range, author, mapping);
+    // An older request finishing after a refresh cannot replace the newer result.
+    if (cache.get(key) === entry) Object.assign(entry, { expires: Date.now() + 60_000, value });
+    return value;
+  }
 
-    const percentages = allocatePercentages(
-      Object.fromEntries([...grouped.values()].map(group => [group.name, group.commits])),
-    );
-    const projects = [...grouped.values()]
-      .map(group => ({ ...group, percentage: percentages[group.name] ?? 0 }))
-      .sort((left, right) => right.percentage - left.percentage || right.commits - left.commits);
-
-    return {
-      range,
-      me: { account: connection.account, username: connection.username ?? null, email },
-      complete: failed.length === 0,
-      repositoriesChecked: active.length,
-      repositoriesActive: activeRepositories,
-      totalCommits: projects.reduce((sum, project) => sum + project.commits, 0),
-      projects,
-      failedRepositories: failed,
-      unmatchedRepositories: [...unmatched],
-      inactiveProjects: projectLimit ? [] : knownProjects(mapping).filter(item => !grouped.has(item) && !failedGroups.has(item)),
-    };
+  async function resolveRepository(args, signal) {
+    const selection = await enabledSources(args.sourceId);
+    const { revision } = selection;
+    let sources = selection.sources;
+    const projectId = args.projectId === undefined ? undefined : positiveInteger(args.projectId, 'projectId');
+    const repo = String(args.repo ?? '').trim();
+    if (!repo && !projectId) throw new RepositoryError('bad-request', '请提供 repo 或 GitLab projectId');
+    if (projectId) sources = sources.filter(s => s.provider === 'gitlab');
+    if (sources.length !== 1) throw new RepositoryError('bad-request', '请提供仓库对应的 sourceId');
+    const [source] = sources;
+    const request = (path, opts) => connections.api(source.id, path, opts, revision);
+    if (source.provider === 'local') return { source, repo, revision, folder: await localDirectory(source, repo, signal) };
+    let path = repo;
+    if (source.repos.length && projectId) {
+      path = (await request('/api/v4/projects/' + projectId, { signal })).path_with_namespace;
+    }
+    if (source.repos.length && !source.repos.includes(path)) throw new RepositoryError('forbidden', '此仓库不在该源的仓库清单中');
+    if (repo && (!repo.includes('/') || repo.split('/').some(p => !p || p === '.' || p === '..'))) {
+      throw new RepositoryError('bad-request', 'repo 必须是完整仓库路径');
+    }
+    return { source, request, revision, repo: projectId ?? repo, projectId };
   }
 
   async function diffOf(args, signal) {
-    const projectId = positiveInteger(args.projectId, 'projectId');
     const sha = String(args.sha ?? '').trim();
-    if (!/^[0-9a-f]{6,40}$/iu.test(sha)) throw new GitLabError('bad-request', 'sha 必须是提交哈希');
+    if (!/^[0-9a-f]{6,64}$/iu.test(sha)) throw new RepositoryError('bad-request', 'sha 必须是提交哈希');
     const pathsOnly = args.pathsOnly === true;
     const wanted = typeof args.file === 'string' ? args.file : '';
-    const rows = await collectPages(
-      page => endpoints.diff(projectId, sha, { per_page: limits.pageSize, page }, { signal }),
-      { pageSize: limits.pageSize, maxPages: 3 },
-    );
+    const { source, repo, projectId, folder, request, revision } = await resolveRepository(args, signal);
+    const rows = folder ? await localDiff(folder, { ...args, sha }, limits, signal)
+      : await remoteDiff(source, request, repo, { ...args, sha }, limits, signal);
+    connections.assertRevision(revision);
     const selected = wanted ? rows.filter(row => row.old_path === wanted || row.new_path === wanted) : rows;
-    if (wanted && selected.length === 0) throw new GitLabError('not-found', '该提交里没有这个文件');
+    if (wanted && selected.length === 0) throw new RepositoryError('not-found', '该提交里没有这个文件');
     let budget = limits.diffChars;
     const files = selected.slice(0, limits.diffFiles).map(row => {
       const text = typeof row.diff === 'string' ? row.diff : '';
@@ -254,7 +191,7 @@ export function apply(ctx) {
       return { ...entry, diff: slice, diffTruncated: slice.length < text.length };
     });
     return {
-      projectId,
+      projectId, repo, sourceId: source.id,
       sha,
       pathsOnly,
       files,
@@ -264,18 +201,23 @@ export function apply(ctx) {
   }
 
   async function fileOf(args, signal) {
-    const projectId = positiveInteger(args.projectId, 'projectId');
     const ref = String(args.ref ?? '').trim();
     const path = String(args.path ?? '').trim();
-    if (!ref) throw new GitLabError('bad-request', 'ref 不能为空');
-    if (!path) throw new GitLabError('bad-request', 'path 不能为空');
+    if (!ref) throw new RepositoryError('bad-request', 'ref 不能为空');
+    if (!path) throw new RepositoryError('bad-request', 'path 不能为空');
     const startLine = args.startLine === undefined ? 1 : positiveInteger(args.startLine, 'startLine');
     const endLine = args.endLine === undefined ? startLine + limits.fileLines - 1 : positiveInteger(args.endLine, 'endLine');
-    if (endLine < startLine) throw new GitLabError('bad-request', 'endLine 不能小于 startLine');
-    if (endLine - startLine + 1 > limits.fileLines) throw new GitLabError('bad-request', `一次最多读 ${limits.fileLines} 行`);
-    const text = await endpoints.rawFile(projectId, path, { ref }, { signal });
-    if (typeof text !== 'string') throw new GitLabError('upstream', 'GitLab 没有返回文件内容');
-    if (text.length > limits.fileBytes) throw new GitLabError('too-large', '该文件过大，请在 GitLab 里查看');
+    if (endLine < startLine) throw new RepositoryError('bad-request', 'endLine 不能小于 startLine');
+    if (endLine - startLine + 1 > limits.fileLines) throw new RepositoryError('bad-request', `一次最多读 ${limits.fileLines} 行`);
+    if (path.includes('\\') || path.split('/').some(p => !p || p === '.' || p === '..') || path.includes('\u0000')) {
+      throw new RepositoryError('bad-request', '请选择仓库内的相对文件路径');
+    }
+    const { source, repo, projectId, folder, request, revision } = await resolveRepository(args, signal);
+    const text = folder ? await localFile(folder, { ref, path }, limits, signal)
+      : await remoteFile(source, request, repo, { ref, path }, limits, signal);
+    connections.assertRevision(revision);
+    if (typeof text !== 'string') throw new RepositoryError('upstream', '仓库没有返回文件内容');
+    if (Buffer.byteLength(text) > limits.fileBytes) throw new RepositoryError('too-large', '该文件超过读取上限');
     const lines = text.split(/\r?\n/u);
     const last = Math.min(endLine, lines.length);
     const content = lines
@@ -283,7 +225,7 @@ export function apply(ctx) {
       .map((line, index) => `${startLine + index}: ${line}`)
       .join('\n');
     return {
-      projectId, ref, path, totalLines: lines.length,
+      projectId, sourceId: source.id, repo, ref, path, totalLines: lines.length,
       startLine, endLine: last, content,
       truncated: last < endLine,
     };
@@ -291,14 +233,32 @@ export function apply(ctx) {
 
   async function panelAction(action, args, signal) {
     switch (action) {
-      case 'connection': return connections.status();
-      case 'checkConnection': return checkConnection(signal);
-      case 'saveConnection': return connections.save(args, signal);
-      case 'logout': return connections.clear();
+      case 'list': return connections.list();
+      case 'get': return connections.get(args.id);
+      case 'saveSource': return connections.saveSource(args, signal);
+      case 'testSource': return connections.testSource(args.id, signal);
+      case 'toggleSource': return connections.toggleSource(args.id, args.enabled);
+      case 'deleteSource': return connections.deleteSource(args.id);
+      // Keep older panel clients scoped to their original GitLab connection.
+      case 'connection':
+      case 'checkConnection':
+      case 'saveConnection':
+      case 'logout': {
+        const gitlab = (await connections.list()).find(s => s.provider === 'gitlab');
+        if (action === 'saveConnection') return { configured: true, ...await connections.saveSource({ ...args, id: gitlab?.id, provider: 'gitlab' }, signal) };
+        if (action === 'logout' && gitlab) await connections.deleteSource(gitlab.id);
+        if (action === 'logout' || !gitlab) return action === 'checkConnection' ? { status: 'unconfigured' } : { configured: false };
+        if (action === 'connection') return { configured: true, ...gitlab };
+        try {
+          return { status: 'ready', connection: await connections.testSource(gitlab.id, signal) };
+        } catch (error) {
+          return { status: error.code === 'login-required' ? 'needs-auth' : 'error', connection: gitlab, message: explain(error).message };
+        }
+      }
       case 'collect': return collect(args, signal);
       case 'diff': return diffOf(args, signal);
       case 'file': return fileOf(args, signal);
-      default: throw new GitLabError('bad-request', '不支持此操作');
+      default: throw new RepositoryError('bad-request', '不支持此操作');
     }
   }
 
@@ -308,7 +268,7 @@ export function apply(ctx) {
     auth: 'required',
     async handler(req, res, peer) {
       if (peer?.principal?.kind !== 'owner') {
-        return sendJson(res, 403, { ok: false, code: 'forbidden', message: '当前用户无权访问此 GitLab 连接' });
+        return sendJson(res, 403, { ok: false, code: 'forbidden', message: '当前用户无权访问此仓库配置' });
       }
       if (req.method !== 'POST') {
         res.setHeader('allow', 'POST');
@@ -332,10 +292,10 @@ export function apply(ctx) {
   }), 'dev-zhoubao: owner proxy');
 
   ctx.effect(() => ctx.skills.register({
-    name: 'gitlab-weekly-report', source: 'runtime', description: '从本人 GitLab 提交及代码差异生成指定周期的中文周报。',
+    name: 'gitlab-weekly-report', source: 'runtime', description: '从本人仓库提交及代码差异生成指定周期的中文周报。',
     content: [
-      '按用户给定的东八区日期调用 gitlab_collect，核对 complete、failedRepositories 和实际项目。没有提交时如实说明。',
-      '选择覆盖主要主题的代表性提交，使用 gitlab_commit_diff 阅读实际差异。遇到截断时用 gitlab_file_slice 补读同一提交的相关行。',
+      '按用户给定的东八区日期调用 gitlab_collect，从已启用的 Local Git、GitLab、Gitea、GitHub、Gitee 和 GitCode 仓库采集。核对 sources、incomplete 和 warnings。没有提交时如实说明。',
+      '选择覆盖主要主题的代表性提交，将 repositories[] 的 sourceId 和 path（本机可用 id）分别作为 sourceId 和 repo 传给 gitlab_commit_diff、gitlab_file_slice。使用 gitlab_commit_diff 阅读实际差异。遇到截断时用 gitlab_file_slice 补读同一提交的相关行。',
       '合并同主题改动，仅依据证据描述工作。调用 weekly_render，以「项目名 · N 个提交 · P%」及 ①②③ 条目输出正文。',
       '占比按提交数分配，步长 5%，非空周期合计 100%。仅在用户指定时调整。读取不全时填写 partial_warning。',
     ].join('\n'),
@@ -348,7 +308,7 @@ export function apply(ctx) {
       parameters,
       output: { schema: { type: 'object', description }, render: (_input, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       async execute(input, exec) {
-        if (budgetExceeded()) throw new GitLabError('rate-limited', '开发周报工具调用超出本小时限额，请稍后再试');
+        if (budgetExceeded()) throw new RepositoryError('rate-limited', '开发周报工具调用超出本小时限额，请稍后再试');
         try {
           return await execute(input ?? {}, exec);
         } catch (error) {
@@ -364,30 +324,36 @@ export function apply(ctx) {
   const sinceParameter = { type: 'string', description: '起始日期 YYYY-MM-DD；给出时优先于 range' };
   const untilParameter = { type: 'string', description: '结束日期 YYYY-MM-DD，默认今天' };
 
-  registerTool('gitlab_collect', '按时间范围读取本人 GitLab 提交，按逻辑项目归组并分配 5% 整数倍的占比。complete=false 表示部分仓库读取失败，必须说明遗漏。', {
+  const sourceId = { type: 'string', description: '仓库源 ID，来自采集结果 sources[].id' };
+  const repo = { type: 'string', description: 'repositories[].path 或本机 repositories[].id，与 sourceId 配合使用' };
+
+  registerTool('gitlab_collect', '按时间范围读取本人仓库提交，按逻辑项目归组并分配 5% 整数倍的占比。complete=false 表示部分仓库读取失败，必须说明遗漏。', {
     type: 'object', properties: {
       range: rangeParameter, since: sinceParameter, until: untilParameter,
-      author: { type: 'string', description: '本人提交邮箱；默认使用登录账号的 commit_email' },
+      sourceId, refresh: { type: 'boolean', description: '跳过采集缓存' },
+      author: { type: 'string', description: '覆盖仓库源的提交邮箱，多个邮箱用逗号分隔' },
     },
   }, (args, exec) => collect(args, exec.signal));
 
   registerTool('gitlab_commit_diff', '读一个提交的改动文件。先用 pathsOnly 看清单，再用 file 读单个文件的差异；服务端截断时用 gitlab_file_slice 补读源文件。', {
     type: 'object', properties: {
+      sourceId, repo,
       projectId: { type: 'integer', description: 'GitLab 项目 ID，来自 gitlab_collect 的 repositories[].id' },
       sha: { type: 'string', description: '提交 SHA，来自 gitlab_collect' },
       file: { type: 'string', description: '只看这个路径的差异' },
       pathsOnly: { type: 'boolean', description: '只返回文件清单，不含差异正文' },
-    }, required: ['projectId', 'sha'],
+    }, required: ['sha'],
   }, (args, exec) => diffOf(args, exec.signal));
 
   registerTool('gitlab_file_slice', '按行区间读取一个提交上的源文件，用于补足被截断的差异。', {
     type: 'object', properties: {
+      sourceId, repo,
       projectId: { type: 'integer', description: 'GitLab 项目 ID' },
       ref: { type: 'string', description: '提交 SHA 或分支名' },
       path: { type: 'string', description: '仓库内文件路径' },
       startLine: { type: 'integer', description: '起始行，从 1 开始' },
       endLine: { type: 'integer', description: `结束行，一次最多 ${limits.fileLines} 行` },
-    }, required: ['projectId', 'ref', 'path'],
+    }, required: ['ref', 'path'],
   }, (args, exec) => fileOf(args, exec.signal));
 
   registerTool('weekly_render', '把项目与工作条目排成最终周报文本：占比为 5% 的整数倍且合计 100%，条目用 ①②③。返回的 report 就是要原样输出的正文。', {
