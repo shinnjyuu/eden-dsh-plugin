@@ -151,6 +151,31 @@
           }
         }
       ]
+    },
+    {
+      "name": "dsh-pet",
+      "title": {
+        "zh": "桌面宠物",
+        "en": "Desktop Pet"
+      },
+      "description": {
+        "zh": "透明动画桌面宠物，支持多开、自定义角色包、物理拖拽互动、工作状态联动、碎碎念单聊与语音播报。",
+        "en": "Animated transparent desktop pet with multi-pet support, custom pet packs, physics interactions, session status reactions, chat, and voice."
+      },
+      "author": "PC2005-cloud",
+      "repository": {
+        "url": "https://github.com/PC2005-cloud/dsh-pet"
+      },
+      "versions": [
+        {
+          "version": "0.4.13",
+          "publishTimestamp": 1796614249,
+          "source": {
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
+          }
+        }
+      ]
     }
   ]
 }
