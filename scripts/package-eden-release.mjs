@@ -66,6 +66,8 @@ try {
     cpSync(source, packageDirectory, { recursive: true });
     const manifestPath = join(packageDirectory, 'package.json');
     const manifest = readJson(manifestPath);
+    assert.ok(typeof manifest.name === 'string' && manifest.name.startsWith('@local/'),
+      'Eden-hosted private plugins must use the @local/ scope');
     assert.equal(manifest.name, recipe.name);
     if (release) assert.equal(manifest.version, release[2], 'Release tag must match package version');
     assert.ok(manifest.dsh?.bundle?.patch && manifest.engines?.dsh && manifest.author);

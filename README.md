@@ -7,6 +7,7 @@
 - 首次分发用 `plugins-bootstrap-v1` 标签，将当前禅道和 Jenkins 版本一并打包。
 - 此后提交需要发版的插件和生成物，再为这款插件打 `plugins-zentao-panel-v<版本>` 或 `plugins-jenkins-panel-v<版本>` 标签。GitHub Actions 校验并上传对应的发布包。
 - GitHub 发布产物就绪后，在伊甸主仓库推送对应的 `deploy-plugins-*` 标签。例如 `plugins-jenkins-panel-v1.1.1` 使用 `deploy-plugins-jenkins-panel-v1.1.1`。生产库保留可用的其他包版本。
+- 伊甸托管的私有插件使用 `@local/*` 包名，通过 Verdaccio 发布。下架只从生产 `index.json` 移除发现条目，Verdaccio 中的全部已发布版本仍可安装。
 
 ## Git 索引
 
