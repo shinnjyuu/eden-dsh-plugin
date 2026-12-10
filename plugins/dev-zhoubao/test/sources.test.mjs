@@ -226,7 +226,7 @@ test('read-only local scanning lists repos, worktrees, providers and email sugge
   const git = await fixtureRepo(gitHub, 'https://fixture:do-not-return@github.com/team/web.git', 'Dev@example.org');
   await git('-c', 'user.name=Fixture', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'Fixture');
   const lastCommitDate = (await git('log', '-1', '--format=%cI')).stdout.trim();
-  assert.match(lastCommitDate, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/u);
+  assert.match(lastCommitDate, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/u);
   await git('worktree', 'add', '--detach', worktree, 'HEAD');
   await fixtureRepo(gitLab, 'git@gitlab.example.org:team/api.git', 'dev@example.org');
   await fixtureRepo(join(root, '.hidden'), 'https://gitea.com/team/hidden', 'hidden@example.org');
