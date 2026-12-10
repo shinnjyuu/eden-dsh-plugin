@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createConnections, windowsCredentialProtection } from '../connection.js';
-import { browseDirectories, originPath, scanLocalRoots } from '../local-git.js';
+import { browseDirectories, collectLocal, originPath, scanLocalRoots } from '../local-git.js';
 import { exec, host, memoryStore } from './host.mjs';
 
 const run = promisify(execFile);
@@ -89,22 +91,40 @@ test('read-only local scanning lists repos, worktrees, providers and email sugge
   const worktree = join(root, 'team', 'worktree');
   const git = await fixtureRepo(gitHub, 'https://fixture:do-not-return@github.com/team/web.git', 'Dev@example.org');
   await git('-c', 'user.name=Fixture', '-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'Fixture');
+  const lastCommitDate = (await git('log', '-1', '--format=%cI')).stdout.trim();
+  assert.match(lastCommitDate, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/u);
   await git('worktree', 'add', '--detach', worktree, 'HEAD');
   await fixtureRepo(gitLab, 'git@gitlab.example.org:team/api.git', 'dev@example.org');
   await fixtureRepo(join(root, '.hidden'), 'https://gitea.com/team/hidden', 'hidden@example.org');
   const server = serverFixture(t);
+  const shallowSource = await server.call('saveSource', { provider: 'local', name: 'Shallow', localPaths: [root], maxDepth: 1 });
+  const byRemote = await server.call('saveSource', { provider: 'local', name: 'Web', localPaths: [root],
+    repos: ['team/web'], commitEmails: ['Dev@example.org'] });
+  const byName = await server.call('saveSource', { provider: 'local', name: 'Worktree', localPaths: [dirname(worktree)],
+    repos: ['worktree'], enabled: false });
+  const saved = server.credentials.stored;
   const result = await server.tools.get('zhoubao_scan_local').execute({ paths: [root, gitHub], maxDepth: 2 }, exec());
   assert.deepEqual(result.repositories, [
-    { repoPath: 'team/api', folder: gitLab, inferredProvider: 'gitlab', gitEmail: 'dev@example.org' },
-    { repoPath: 'team/web', folder: gitHub, inferredProvider: 'github', gitEmail: 'Dev@example.org' },
-    { repoPath: 'team/web', folder: worktree, inferredProvider: 'github', gitEmail: 'Dev@example.org' },
+    { repoPath: 'team/api', folder: gitLab, inferredProvider: 'gitlab', gitEmail: 'dev@example.org',
+      lastCommitDate: null, coveredBy: [shallowSource.id] },
+    { repoPath: 'team/web', folder: gitHub, inferredProvider: 'github', gitEmail: 'Dev@example.org',
+      lastCommitDate, coveredBy: [byRemote.id] },
+    { repoPath: 'team/web', folder: worktree, inferredProvider: 'github', gitEmail: 'Dev@example.org',
+      lastCommitDate, coveredBy: [byRemote.id, byName.id] },
+  ]);
+  assert.deepEqual(result.existingLocalSources, [
+    { id: shallowSource.id, name: 'Shallow', enabled: true, localPaths: [root], maxDepth: 1, repos: [], commitEmails: [] },
+    { id: byRemote.id, name: 'Web', enabled: true, localPaths: [root], maxDepth: 2, repos: ['team/web'], commitEmails: ['dev@example.org'] },
+    { id: byName.id, name: 'Worktree', enabled: false, localPaths: [dirname(worktree)], maxDepth: 2, repos: ['worktree'], commitEmails: [] },
   ]);
   assert.deepEqual(result.suggestedRoots, [root, dirname(gitHub)]);
   assert.deepEqual(result.detectedEmails, ['dev@example.org']);
   assert.deepEqual(result.scannedPaths, [root, gitHub]);
   assert.deepEqual(result.warnings, []);
+  assert.equal(result.partial, false);
+  assert.equal(result.partialReason, null);
   assert.doesNotMatch(JSON.stringify(result), /do-not-return/u);
-  assert.equal(server.credentials.stored, undefined);
+  assert.equal(server.credentials.stored, saved);
   const shallow = await scanLocalRoots([root, join(root, 'missing')], -1);
   assert.deepEqual(shallow.repositories.map(row => row.folder), [gitLab]);
   assert.deepEqual(shallow.scannedPaths, [root]);
@@ -112,21 +132,92 @@ test('read-only local scanning lists repos, worktrees, providers and email sugge
   await assert.rejects(scanLocalRoots([root], 2, AbortSignal.abort()), { name: 'AbortError' });
 });
 
+test('discovery prunes checkouts and noisy directories while collection still reads nested repositories', async t => {
+  const root = await tempDirectory(t);
+  const outer = join(root, 'outer');
+  const nested = join(outer, 'nested');
+  for (const folder of [outer, nested, ...['AppData', 'WINDOWS', 'Node_Modules', '.hidden'].map(name => join(root, name, 'repo'))]) {
+    await fixtureRepo(folder);
+  }
+  const scan = await scanLocalRoots([root], 4);
+  assert.deepEqual(scan.repositories.map(row => row.folder), [outer]);
+  const collected = await collectLocal({ localPaths: [outer], maxDepth: 2, repos: [], commitEmails: ['dev@example.org'] },
+    { author: [], ...range }, {});
+  assert.equal(collected.checked, 2);
+  assert.deepEqual(collected.failed, []);
+});
+
+test('an unavailable credential store leaves scan coverage unknown', async t => {
+  const root = await tempDirectory(t);
+  await fixtureRepo(root);
+  const server = serverFixture(t);
+  t.mock.method(server.credentials, 'readRecord', () => { throw new Error('private failure'); });
+  const result = await server.tools.get('zhoubao_scan_local').execute({ paths: [root] }, exec());
+  assert.equal(result.existingLocalSources, null);
+  assert.equal(result.repositories[0].coveredBy, null);
+  assert.deepEqual(result.warnings, ['无法读取已有本机仓库源，覆盖情况未知']);
+  assert.doesNotMatch(JSON.stringify(result), /private failure/u);
+});
+
+test('a scan deadline returns repositories discovered before a stalled directory read', async t => {
+  const root = await tempDirectory(t);
+  const repo = join(root, 'first');
+  const stalled = join(root, 'second');
+  await mkdir(join(repo, '.git'), { recursive: true });
+  await mkdir(stalled);
+  const original = fs.readdir;
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const read = t.mock.method(fs, 'readdir', (path, ...args) => path === stalled ? pending : original(path, ...args));
+  syncBuiltinESMExports();
+  try {
+    const result = await scanLocalRoots([repo, stalled], 2, undefined, { timeoutMs: 250 });
+    assert.deepEqual(result.repositories, [
+      { repoPath: 'first', folder: repo, inferredProvider: 'local', gitEmail: null, lastCommitDate: null },
+    ]);
+    assert.deepEqual(result.scannedPaths, [repo]);
+    assert.equal(result.partial, true);
+    assert.match(result.partialReason, /250/u);
+    assert.ok(result.warnings.includes(result.partialReason));
+    release([]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(result.scannedPaths, [repo]);
+  } finally {
+    release([]);
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test('confirming local source configuration persists it and invalidates the collection cache', async t => {
   const root = await tempDirectory(t);
   await fixtureRepo(join(root, 'example'), 'ssh://git@gitea.example.org/team/example.git', 'dev@example.org');
   const approvals = [];
+  const reads = [];
   const server = serverFixture(t, { request: async request => {
     approvals.push(request);
-    if (approvals.length === 1) assert.deepEqual(await server.call('list'), []);
+    if (approvals.length === 1) {
+      assert.deepEqual(await server.call('list'), []);
+      assert.deepEqual(reads, [root]);
+    }
     return 'allowed-once';
   } });
   const tool = server.tools.get('zhoubao_configure_local_source');
   const execution = { ...exec(), rootCallId: 'root-call' };
   assert.equal(tool.isConcurrencySafe(), false);
-  const result = await tool.execute({ name: 'Project folders', localPaths: [root, join(root, '.')], commitEmails: ['dev@example.org'] }, execution);
+  assert.deepEqual(tool.parameters.required, ['name']);
+  const original = fs.readdir;
+  const read = t.mock.method(fs, 'readdir', (path, ...args) => { reads.push(path); return original(path, ...args); });
+  syncBuiltinESMExports();
+  let result;
+  try {
+    result = await tool.execute({ name: 'Project folders', localPaths: [root, join(root, '.')], commitEmails: ['dev@example.org'] }, execution);
+  } finally {
+    read.mock.restore();
+    syncBuiltinESMExports();
+  }
   assert.equal(result.ok, true);
-  assert.equal(result.discoveredRepoCount, 1);
+  assert.deepEqual(Object.keys(result), ['ok', 'source']);
   assert.equal(result.source.provider, 'local');
   assert.equal(result.source.hasSecret, false);
   assert.deepEqual(result.source.localPaths, [root]);
@@ -135,18 +226,19 @@ test('confirming local source configuration persists it and invalidates the coll
   assert.equal(approvals[0].toolName, tool.name);
   assert.equal(approvals[0].callId, execution.rootCallId);
   assert.equal(approvals[0].signal, execution.signal);
-  assert.match(approvals[0].displayReason.zh, /Project folders.*扫描深度 2.*发现 1 个 Git 仓库.*dev@example.org/su);
-  assert.match(approvals[0].displayReason.en, /Scan depth 2.*1 Git repositories found/u);
+  assert.match(approvals[0].displayReason.zh, /新增本机仓库源.*Project folders.*扫描深度 2.*dev@example.org.*仓库 全部.*启用/su);
+  assert.match(approvals[0].displayReason.en, /Add local repository source.*Directories.*Scan depth 2.*Commit emails dev@example.org.*Repositories all.*Enabled/su);
   const restarted = host(server.credentials);
   assert.equal((await restarted.request('get', { id: result.source.id })).value.name, 'Project folders');
 
   assert.equal((await server.call('collect', range)).repositoriesChecked, 1);
   await fixtureRepo(join(root, 'new'), '', 'dev@example.org');
   assert.equal((await server.call('collect', range)).repositoriesChecked, 1);
-  const updated = await tool.execute({ id: result.source.id, name: 'Updated', localPaths: [root] }, exec());
+  const updated = await tool.execute({ id: result.source.id, name: 'Updated' }, exec());
   assert.equal(updated.source.id, result.source.id);
+  assert.deepEqual(updated.source.localPaths, [root]);
   assert.deepEqual(updated.source.commitEmails, ['dev@example.org']);
-  assert.equal(updated.discoveredRepoCount, 2);
+  assert.match(approvals[1].displayReason.en, /Update local repository source "Updated"/u);
   assert.equal((await server.call('collect', range)).repositoriesChecked, 2);
 });
 
@@ -156,7 +248,9 @@ test('declined and invalid local source configurations leave storage untouched',
   const server = serverFixture(t, { request: async () => { approvals++; return 'denied'; } });
   const tool = server.tools.get('zhoubao_configure_local_source');
   assert.deepEqual(await tool.execute({ name: 'Declined', localPaths: [root] }, exec()), { ok: false, cancelled: true });
+  await assert.rejects(tool.execute({ name: 'Outside Work', localPaths: [root] }, {}), { code: 'approval-unavailable' });
   for (const args of [
+    { name: 'Missing paths' },
     { name: 'Missing directory', localPaths: [root, join(root, 'missing')] },
     { name: 'Empty selection', localPaths: [] },
     { name: '  ', localPaths: [root] },

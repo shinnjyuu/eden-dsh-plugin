@@ -275,7 +275,6 @@ function createPanelUI(React, primitives, iconPath) {
   async function openChatWithPrompt(ctx, text) {
     const doc = globalThis.document;
     ctx.layout?.selectPanel?.(null);
-    let pendingInput;
     for (let frame = 0; doc && frame < 16; frame++) {
       await new Promise(resolve => (globalThis.requestAnimationFrame ?? setTimeout)(resolve));
       if (ctx.layout?.panelInfo?.getSnapshot().activePanelId != null) return 'cancelled';
@@ -285,13 +284,18 @@ function createPanelUI(React, primitives, iconPath) {
       const scope = main ?? doc;
       const surface = Array.from(scope.querySelectorAll('[data-conversation-content]:not([data-conversation-variant="embedded"])'))
         .find(node => node.getClientRects().length && !node.closest('[inert]'));
+      const selector = '[data-composer-input][contenteditable="true"], textarea[data-composer-input], [data-composer-card] textarea';
+      const editor = (surface ?? scope).querySelector(selector);
+      if (!editor?.getClientRects().length || editor.closest('[inert], [data-conversation-variant="embedded"]')) continue;
       const id = surface?.dataset.conversationSession;
       const binding = id && ctx.sessions?.binding?.(id);
       const input = binding && ctx.conversation?.input?.for?.(binding.ctx);
-      pendingInput = input;
-      const selector = '[data-composer-input][contenteditable="true"], textarea[data-composer-input], [data-composer-card] textarea';
-      const editor = (surface ?? main)?.querySelector(selector) ?? (!main && !surface ? doc.querySelector(selector) : null);
-      if (!editor?.getClientRects().length || editor.disabled || editor.readOnly || editor.closest('[inert], [data-conversation-variant="embedded"]')) continue;
+      const draft = editor.tagName === 'TEXTAREA' ? editor.value : editor.textContent;
+      if (draft?.trim() || input?.state?.getSnapshot()?.draft?.trim()) {
+        await globalThis.navigator.clipboard.writeText(text);
+        return 'copied-preserve-draft';
+      }
+      if (editor.disabled || editor.readOnly) continue;
       if (input) {
         try {
           input.setDraft(text);
@@ -318,13 +322,6 @@ function createPanelUI(React, primitives, iconPath) {
       }
       return 'prefilled';
     }
-    if (pendingInput) {
-      try {
-        pendingInput.setDraft(text);
-        pendingInput.focus();
-        return 'prefilled';
-      } catch { /* The conversation may have closed while mounting. */ }
-    }
     await globalThis.navigator.clipboard.writeText(text);
     return 'copied';
   }
@@ -332,21 +329,23 @@ function createPanelUI(React, primitives, iconPath) {
   function DiscussInChat({ ctx, prompt, label = '去对话中讨论', secondary = false, onOpen }) {
     async function open() {
       onOpen?.();
-      let copied = false;
+      let outcome;
       try {
-        if (await openChatWithPrompt(ctx, prompt) !== 'copied') return;
-        copied = true;
+        outcome = await openChatWithPrompt(ctx, prompt);
+        if (outcome === 'prefilled' || outcome === 'cancelled') return;
       } catch { /* Offer selectable text when clipboard access is unavailable. */ }
       if (!globalThis.document) return;
       // The button has unmounted after navigation. Show the hint on Work itself.
       const hint = document.createElement('div');
       hint.setAttribute('role', 'status');
-      hint.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9999;background:#18181b;color:white;border-radius:6px;padding:8px 14px';
-      hint.textContent = copied ? '已复制提示词，可粘贴到对话。' : '预填失败，可手动复制提示词。';
-      if (!copied) {
+      hint.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9999;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l4);border-radius:6px;padding:8px 14px';
+      hint.textContent = outcome === 'copied-preserve-draft' ? '当前对话框已有草稿，已复制提示词，可按需粘贴。'
+        : outcome === 'copied' ? '已复制提示词，可粘贴到对话。' : '可手动复制提示词。';
+      if (!outcome) {
         const field = document.createElement('textarea');
         field.value = prompt;
         field.readOnly = true;
+        field.setAttribute('aria-label', '可复制的提示词');
         hint.append(field);
       }
       document.body.append(hint);

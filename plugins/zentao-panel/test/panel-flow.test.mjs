@@ -334,6 +334,28 @@ test('native Work drafts target the visible main session and focus after setting
   assert.deepEqual(calls, [null, ['main', '交接'], 'focus']);
 });
 
+test('Work handoffs copy the prompt while preserving visible and pending session drafts', async () => {
+  const cases = [
+    [{ tagName: 'TEXTAREA', value: 'Existing draft' }, ''],
+    [{ tagName: 'DIV', textContent: 'Existing draft' }, ''],
+    [{ tagName: 'DIV', textContent: '' }, 'Restored draft'],
+  ];
+  for (const [editor, draft] of cases) {
+    const copied = [];
+    Object.assign(editor, { getClientRects: () => [1], closest: () => null });
+    const surface = { dataset: { conversationSession: 'main' }, getClientRects: () => [1], closest: () => null,
+      querySelector: () => editor };
+    const ctx = { sessions: { binding: id => ({ ctx: id }) }, conversation: { input: { for: () => ({
+      state: { getSnapshot: () => ({ draft }) },
+      setDraft: () => assert.fail('Existing draft was overwritten'),
+    }) } } };
+    const document = { querySelector: () => null, querySelectorAll: () => [surface] };
+    const navigator = { clipboard: { writeText: text => copied.push(text) } };
+    assert.equal(await openChat({ document, navigator })(ctx, 'New prompt'), 'copied-preserve-draft');
+    assert.deepEqual(copied, ['New prompt']);
+  }
+});
+
 test('a textarea receives native change events and an end caret, and headless use copies the prompt', async () => {
   const calls = [];
   class TextArea {

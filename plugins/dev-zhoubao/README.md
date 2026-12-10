@@ -13,6 +13,8 @@
 
 点击「去对话生成周报」，在 Work 输入框补充背景后发送。面板浏览只读取提交。
 
+在「仓库配置」中点击「在 Work 中扫描配置」，依次扫描已有本机目录、主目录中的常用项目目录和 Windows 本地固定磁盘等位置。扫描会跳过常见系统目录，识别到 Git 仓库后跳过其子目录，并在达到扫描上限时返回已发现的仓库。Work 会结合 HEAD 提交时间、已有来源覆盖情况和提交邮箱推荐目录，方案明确时可直接发起 DSH 审批。确认后返回周报面板即可读取更新后的配置和提交。
+
 ## 对话工具
 
 `gitlab-weekly-report` 使用 `gitlab_collect` 采集提交，使用仓库条目的 `sourceId` 和 `path`（本机也支持 `id`）作为 `sourceId` 和 `repo` 调用 `gitlab_commit_diff` 和 `gitlab_file_slice`。只有一个 GitLab 来源时也可沿用 `projectId`。生成报告时，`weekly_render` 按提交数以 5% 为单位分配占比。

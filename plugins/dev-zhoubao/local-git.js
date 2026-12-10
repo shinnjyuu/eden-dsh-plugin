@@ -2,16 +2,24 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, constants, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { RepositoryError, commitRow, sourceFailure } from './repository.js';
 
 const exec = promisify(execFile);
 const skip = new Set(['.git', 'node_modules', '.dev', 'target', 'dist', 'build', '.venv']);
+const scanSkip = new Set([...skip, 'windows', 'program files', 'program files (x86)', 'programdata', 'appdata',
+  '$recycle.bin', 'system volume information', 'perflogs', 'recovery', 'msocache', 'windowsapps', 'onedrivetemp',
+  '__pycache__', 'library', 'applications']);
+const codeFolders = ['code', 'dev', 'Development', 'projects', 'project', 'work', 'workspace', 'workspaces',
+  'repos', 'repo', 'src', 'git', 'github', 'gitlab', 'gitee'];
+const codeFolderNames = new Set(codeFolders.map(name => name.toLowerCase()));
 const windows = process.platform === 'win32';
 const maxScanRepos = 200;
 const maxScanDirectories = 4000;
+const metadataWorkers = 6;
 const compareNames = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }) || a.localeCompare(b, 'en');
+const pathKey = path => windows ? path.toLowerCase() : path;
 
 export function normalizeLocalPaths(paths) {
   const unique = new Map();
@@ -20,7 +28,7 @@ export function normalizeLocalPaths(paths) {
       throw new RepositoryError('bad-request', '扫描目录必须是有效的绝对路径');
     }
     const path = resolve(input);
-    const key = windows ? path.toLowerCase() : path;
+    const key = pathKey(path);
     if (!unique.has(key)) unique.set(key, path);
   }
   return [...unique.values()];
@@ -84,10 +92,10 @@ export async function browseDirectories(targetPath, signal) {
   return { current, parent: breadcrumbs.at(-2)?.path ?? null, roots, breadcrumbs, entries };
 }
 
-async function git(cwd, args, signal, { maxBuffer = 8 * 1024 * 1024, optional = false, truncate = false } = {}) {
+async function git(cwd, args, signal, { maxBuffer = 8 * 1024 * 1024, optional = false, truncate = false, timeout = 15000 } = {}) {
   try {
     const { stdout } = await exec('git', ['--no-pager', '--literal-pathspecs', '-c', 'log.showSignature=false', ...args], {
-      cwd, signal, windowsHide: true, timeout: 15000, maxBuffer,
+      cwd, signal, windowsHide: true, timeout, maxBuffer,
       env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0' },
     });
     return stdout;
@@ -134,39 +142,45 @@ function inferProvider(origin) {
     .find(part => ['github', 'gitea', 'gitlab', 'gitee', 'gitcode'].includes(part)) ?? 'local';
 }
 
-async function discover(source, signal, scan = false) {
+const hasGitMarker = entries => entries.some(entry => entry.name === '.git' && (entry.isDirectory() || entry.isFile()));
+const matchesRepoFilter = (source, folder, path) =>
+  !source.repos.length || source.repos.includes(path) || source.repos.includes(basename(folder));
+
+export function coversRepository(source, repoFolder, repoPath) {
+  if (!matchesRepoFilter(source, repoFolder, repoPath)) return false;
+  return source.localPaths.some(root => {
+    const path = relative(pathKey(resolve(root)), pathKey(resolve(repoFolder)));
+    if (!path) return true;
+    const parts = path.split(sep);
+    const folderParts = resolve(repoFolder).split(sep).slice(-parts.length);
+    return !isAbsolute(path) && parts[0] !== '..' && parts.length <= source.maxDepth &&
+      folderParts.every(name => !skip.has(name));
+  });
+}
+
+async function discover(source, signal) {
   const found = new Map();
   const walked = new Map();
   const failed = [];
-  const scannedPaths = [];
-  let visited = 0;
-  let limitWarning;
   async function visit(directory, remaining) {
     signal?.throwIfAborted();
-    if (scan && (visited >= maxScanDirectories || found.size >= maxScanRepos)) {
-      limitWarning = found.size >= maxScanRepos ? `扫描达到 ${maxScanRepos} 个仓库的上限` : `扫描达到 ${maxScanDirectories} 个目录的上限`;
-      return;
-    }
-    visited++;
     try {
       const folder = await realpath(directory);
       if ((walked.get(folder) ?? -1) >= remaining) return;
       walked.set(folder, remaining);
       const entries = await readDirectory(folder, signal);
-      if (entries.some(e => e.name === '.git' && (e.isDirectory() || e.isFile())) && !found.has(folder)) {
+      if (hasGitMarker(entries) && !found.has(folder)) {
         const origin = await git(folder, ['remote', 'get-url', 'origin'], signal, { optional: true });
         const path = originPath(origin, folder);
-        if (!source.repos.length || source.repos.includes(path) || source.repos.includes(basename(folder))) {
+        if (matchesRepoFilter(source, folder, path)) {
           const id = 'local-' + createHash('sha256').update(folder).digest('hex');
           found.set(folder, { id, path, folder, origin });
         }
       }
       if (remaining > 0) {
-        const children = scan ? entries.sort((a, b) => compareNames(a.name, b.name)) : entries;
-        for (const entry of children) {
-          if (entry.isDirectory() && !entry.isSymbolicLink() && !skip.has(entry.name) && (!scan || !entry.name.startsWith('.'))) {
+        for (const entry of entries) {
+          if (entry.isDirectory() && !entry.isSymbolicLink() && !skip.has(entry.name)) {
             await visit(join(folder, entry.name), remaining - 1);
-            if (limitWarning) break;
           }
         }
       }
@@ -176,48 +190,194 @@ async function discover(source, signal, scan = false) {
     }
   }
   for (const path of source.localPaths) {
-    if (limitWarning) break;
-    if (!scan || await readableDirectory(path)) {
-      scannedPaths.push(path);
-      await visit(path, source.maxDepth);
-    } else {
-      failed.push(sourceFailure(new RepositoryError('bad-request', '无法读取目录：' + path), path));
-    }
+    await visit(path, source.maxDepth);
   }
   signal?.throwIfAborted();
-  return { repos: [...found.values()], failed, scannedPaths, limitWarning };
+  return { repos: [...found.values()], failed };
 }
 
-export async function scanLocalRoots(paths, maxDepth = 2, signal) {
+function skipScanDirectory(name, atDriveRoot = false) {
+  const lower = name.toLowerCase();
+  return name.startsWith('.') || scanSkip.has(lower) || (atDriveRoot && lower === 'users');
+}
+
+async function fixedDriveRoots(home, signal) {
+  try {
+    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '[IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq [IO.DriveType]::Fixed -and $_.IsReady } | ForEach-Object { $_.RootDirectory.FullName }',
+    ], { signal, windowsHide: true, timeout: 2000 });
+    const roots = stdout.split(/\r?\n/u).map(line => line.trim()).filter(line => /^[a-z]:\\$/iu.test(line));
+    if (roots.length) return normalizeLocalPaths(roots);
+  } catch {
+    signal.throwIfAborted();
+  }
+  return [parse(home).root];
+}
+
+async function driveFolders(root, signal) {
+  try {
+    // DIR can filter Windows Hidden and System attributes, which Node's Dirent does not expose.
+    const { stdout } = await exec('cmd.exe', ['/d', '/u', '/c', 'dir', '/b', '/a:d-h-s-l'], {
+      cwd: root, encoding: 'utf16le', signal, windowsHide: true, timeout: 1000,
+    });
+    return stdout.split(/\r?\n/u).filter(name => name && !skipScanDirectory(name, true)).sort(compareNames);
+  } catch {
+    signal.throwIfAborted();
+    return [];
+  }
+}
+
+async function* defaultScanTargets(priorityPaths, depth, signal) {
+  const home = homedir();
+  const drives = windows ? await fixedDriveRoots(home, signal) : [];
+  const fixed = new Set(drives.map(pathKey));
+  const seen = new Set();
+  function* targets(paths, remaining) {
+    for (const path of normalizeLocalPaths(paths)) {
+      const key = pathKey(path);
+      if (seen.has(key) || (windows && !fixed.has(pathKey(parse(path).root)))) continue;
+      seen.add(key);
+      yield { path, remaining };
+    }
+  }
+  yield* targets(priorityPaths, depth);
+  yield* targets([...codeFolders, 'Documents', 'Desktop'].map(name => join(home, name)), depth);
+  yield* targets([home], 1);
+  for (const drive of drives) {
+    const folders = await driveFolders(drive, signal);
+    yield* targets(folders.filter(name => codeFolderNames.has(name.toLowerCase())).map(name => join(drive, name)),
+      Math.min(4, depth + 1));
+    yield* targets(folders.map(name => join(drive, name)), 1);
+  }
+  let maintenance = '';
+  try {
+    maintenance = await git(undefined, ['config', '--global', '--get-all', 'maintenance.repo'], signal,
+      { optional: true, timeout: 1000 });
+  } catch {
+    signal.throwIfAborted();
+  }
+  yield* targets(maintenance.split(/\r?\n/u).filter(path => isAbsolute(path) && !/[\u0000*?\[\]]/u.test(path)), depth);
+  const cwd = process.cwd();
+  if (!cwd.slice(parse(cwd).root.length).split(sep).some(name => skipScanDirectory(name))) {
+    yield* targets([cwd], depth);
+  }
+}
+
+async function discoverForScan(targets, explicit, scan, signal) {
+  const walked = new Map();
+  let visited = 0;
+  async function visit(directory, remaining, root = false) {
+    signal.throwIfAborted();
+    if (++visited > maxScanDirectories) {
+      scan.limit = `扫描达到 ${maxScanDirectories} 个目录的上限`;
+      return;
+    }
+    try {
+      const folder = await realpath(directory);
+      const key = pathKey(folder);
+      signal.throwIfAborted();
+      if ((walked.get(key) ?? -1) >= remaining) {
+        if (root) scan.scannedPaths.push(directory);
+        return;
+      }
+      const entries = await readDirectory(folder, signal);
+      walked.set(key, remaining);
+      if (root) scan.scannedPaths.push(directory);
+      if (hasGitMarker(entries)) {
+        if (!scan.candidates.has(key)) scan.candidates.set(key, folder);
+        if (scan.candidates.size >= maxScanRepos) scan.limit = `扫描达到 ${maxScanRepos} 个仓库的上限`;
+        return;
+      }
+      if (!remaining) return;
+      const atDriveRoot = windows && folder === parse(folder).root;
+      for (const entry of entries.sort((a, b) => compareNames(a.name, b.name))) {
+        if (entry.isDirectory() && !entry.isSymbolicLink() && !skipScanDirectory(entry.name, atDriveRoot)) {
+          await visit(join(folder, entry.name), remaining - 1);
+          if (scan.limit) break;
+        }
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!root || explicit || !['ENOENT', 'ENOTDIR'].includes(error.code)) {
+        scan.warnings.push(`${directory} · 无法读取目录`);
+      }
+    }
+  }
+  for await (const { path, remaining } of targets) {
+    await visit(path, remaining, true);
+    if (scan.limit) break;
+  }
+}
+
+async function enrichScan(repositories, deadline, warnings, signal) {
+  let next = 0;
+  async function read(folder, args) {
+    signal.throwIfAborted();
+    const timeLeft = Math.ceil(deadline - performance.now());
+    if (timeLeft <= 0) return '';
+    try {
+      return (await git(folder, args, signal, { optional: true, timeout: Math.min(2500, timeLeft) })).trim();
+    } catch (error) {
+      signal.throwIfAborted();
+      warnings.push(`${folder} · ${error.message}`);
+      return '';
+    }
+  }
+  async function worker() {
+    while (!signal.aborted && performance.now() < deadline && next < repositories.length) {
+      const repo = repositories[next++];
+      const origin = await read(repo.folder, ['remote', 'get-url', 'origin']);
+      repo.repoPath = originPath(origin, repo.folder);
+      repo.inferredProvider = inferProvider(origin);
+      repo.gitEmail = await read(repo.folder, ['config', '--get', 'user.email']) || null;
+      repo.lastCommitDate = await read(repo.folder, ['log', '-1', '--format=%cI']) || null;
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(metadataWorkers, repositories.length) }, worker));
+}
+
+// Directory I/O cannot be cancelled. Stop awaiting it and let the signal checks
+// discard the result if the pending operation eventually completes.
+async function scanUntilAborted(run, signal) {
+  if (signal.aborted) return;
+  let stop;
+  const aborted = new Promise(resolve => { stop = resolve; });
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    await Promise.race([aborted, run()]);
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+export async function scanLocalRoots(paths, maxDepth = 2, signal, options = {}) {
   signal?.throwIfAborted();
   const depth = Number.isFinite(maxDepth) ? Math.max(1, Math.min(4, Math.trunc(maxDepth))) : 2;
-  if (!paths?.length) {
-    const home = homedir();
-    const common = ['code', 'dev', 'Development', 'projects', 'project', 'repos', 'src', 'workspace', 'workspaces', 'Documents', 'Desktop'];
-    const candidates = normalizeLocalPaths([...common.map(name => join(home, name)), process.cwd(), home]);
-    const readable = await Promise.all(candidates.map(readableDirectory));
-    paths = candidates.filter((_, index) => readable[index]);
-  }
-  const { repos, failed, scannedPaths, limitWarning } = await discover({
-    localPaths: normalizeLocalPaths(paths), maxDepth: depth, repos: [],
-  }, signal, true);
-  const warnings = failed.map(({ repository, message }) => `${repository} · ${message}`);
-  if (limitWarning) warnings.push(limitWarning);
-  const repositories = [];
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? Math.max(0, Math.trunc(options.timeoutMs)) : 8000;
+  const deadline = performance.now() + timeoutMs;
+  const timeout = timeoutMs === 0 ? AbortSignal.abort() : AbortSignal.timeout(timeoutMs);
+  const scanSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const explicit = Boolean(paths?.length);
+  const targets = explicit ? normalizeLocalPaths(paths).map(path => ({ path, remaining: depth }))
+    : defaultScanTargets(options.priorityPaths ?? [], depth, scanSignal);
+  const scan = { candidates: new Map(), scannedPaths: [], warnings: [], limit: null };
+  await scanUntilAborted(() => discoverForScan(targets, explicit, scan, scanSignal), scanSignal);
+  signal?.throwIfAborted();
+  const repositories = [...scan.candidates.values()].map(folder =>
+    ({ repoPath: basename(folder), folder, inferredProvider: 'local', gitEmail: null, lastCommitDate: null }));
+  await scanUntilAborted(() => enrichScan(repositories, deadline, scan.warnings, scanSignal), scanSignal);
+  signal?.throwIfAborted();
+  const partialReason = scan.limit ?? (timeout.aborted || performance.now() >= deadline ? `扫描达到 ${timeoutMs} 毫秒的时间上限` : null);
+  if (partialReason) scan.warnings.push(partialReason);
   const emails = new Map();
-  for (const { path, folder, origin } of repos) {
-    let gitEmail = '';
-    try {
-      gitEmail = (await git(folder, ['config', '--get', 'user.email'], signal, { optional: true })).trim();
-    } catch (error) {
-      signal?.throwIfAborted();
-      warnings.push(`${folder} · ${error.message}`);
-    }
+  for (const { gitEmail } of repositories) {
     if (gitEmail && !emails.has(gitEmail.toLowerCase())) emails.set(gitEmail.toLowerCase(), gitEmail);
-    repositories.push({ repoPath: path, folder, inferredProvider: inferProvider(origin), gitEmail: gitEmail || null });
   }
   return { repositories, suggestedRoots: normalizeLocalPaths(repositories.map(repo => dirname(repo.folder))),
-    detectedEmails: [...emails.values()], scannedPaths, warnings };
+    detectedEmails: [...emails.values()], scannedPaths: scan.scannedPaths, warnings: scan.warnings,
+    partial: Boolean(partialReason), partialReason };
 }
 
 export async function collectLocal(source, query, limits, signal) {

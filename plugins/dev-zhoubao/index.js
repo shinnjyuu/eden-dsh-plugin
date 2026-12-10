@@ -3,7 +3,7 @@ import { createConnections } from './connection.js';
 import { RepositoryError, sourceFailure, stringList } from './repository.js';
 import { collectRemote, remoteDiff, remoteFile } from './providers.js';
 import {
-  browseDirectories, collectLocal, localDiff, localDirectory, localFile, normalizeLocalPaths, scanLocalRoots, validatePaths,
+  browseDirectories, collectLocal, coversRepository, localDiff, localDirectory, localFile, normalizeLocalPaths, scanLocalRoots, validatePaths,
 } from './local-git.js';
 import {
   groupCollection, renderReport, resolveRange, todayInZone,
@@ -300,7 +300,9 @@ export function apply(ctx) {
   ctx.effect(() => ctx.skills.register({
     name: 'gitlab-weekly-report', source: 'runtime', description: '从本人仓库提交及代码差异生成指定周期的中文周报。',
     content: [
-      '协助配置本机周报源时，先调用 zhoubao_scan_local 盘点 Git 仓库、推荐目录和提交邮箱。请用户确认要扫描的目录、深度和邮箱，再调用 zhoubao_configure_local_source 并请用户在 DSH 审批卡确认。',
+      '协助配置本机周报源时，先调用 zhoubao_scan_local，省略 paths，以扫描主目录、常用项目目录和 Windows 本地固定磁盘。',
+      '结合 lastCommitDate、existingLocalSources 和 coveredBy，为活跃但尚未覆盖的仓库推荐尽可能少的父目录，并说明检测到的多个提交邮箱。核对覆盖源是否启用。lastCommitDate 只表示 HEAD 的提交时间，实际采集会按作者邮箱检查所有引用。',
+      '方案明确时，简要说明推荐的目录、深度和邮箱，直接调用 zhoubao_configure_local_source，让用户在 DSH 审批卡确认一次。预期目录缺失或选择不明确时，才向用户澄清或先用 zhoubao_scan_local(paths) 定向扫描。',
       '按用户给定的东八区日期调用 gitlab_collect，从已启用的 Local Git、GitLab、Gitea、GitHub、Gitee 和 GitCode 仓库采集。核对 sources、incomplete 和 warnings。没有提交时如实说明。',
       '选择覆盖主要主题的代表性提交，将 repositories[] 的 sourceId 和 path（本机可用 id）分别作为 sourceId 和 repo 传给 gitlab_commit_diff、gitlab_file_slice。使用 gitlab_commit_diff 阅读实际差异。遇到截断时用 gitlab_file_slice 补读同一提交的相关行。',
       '合并同主题改动，仅依据证据描述工作。调用 weekly_render，以「项目名 · N 个提交 · P%」及 ①②③ 条目输出正文。',
@@ -335,20 +337,38 @@ export function apply(ctx) {
   const repo = { type: 'string', description: 'repositories[].path 或本机 repositories[].id，与 sourceId 配合使用' };
   const depthParameter = { type: 'integer', enum: [1, 2, 3, 4], description: '扫描深度，默认 2 层' };
 
-  registerTool('zhoubao_scan_local', '扫描宿主机上的 Git 仓库，返回仓库路径、目录、平台、提交邮箱和建议的扫描根目录。', {
+  registerTool('zhoubao_scan_local', '扫描宿主机上的 Git 仓库，返回仓库路径、目录、平台、提交邮箱、HEAD 提交时间、已有来源覆盖情况和建议的扫描根目录。', {
     type: 'object', additionalProperties: false,
     properties: {
-      paths: { type: 'array', items: { type: 'string' }, description: '宿主机上的绝对目录路径，留空时扫描主目录及常用项目目录' },
+      paths: { type: 'array', items: { type: 'string' }, description: '宿主机上的绝对目录路径，留空时优先扫描已有本机目录，再扫描主目录、常用项目目录及 Windows 本地固定磁盘' },
       maxDepth: depthParameter,
     },
-  }, (args, exec) => scanLocalRoots(args.paths, args.maxDepth, exec.signal));
+  }, async (args, exec) => {
+    let existingLocalSources = null;
+    try {
+      existingLocalSources = (await connections.list())
+        .filter(source => source.provider === 'local')
+        .map(({ id, name, enabled, localPaths, maxDepth, repos, commitEmails }) =>
+          ({ id, name, enabled, localPaths, maxDepth, repos, commitEmails }));
+    } catch {
+      // A credential store failure must not prevent repository discovery.
+    }
+    const priorityPaths = existingLocalSources?.flatMap(source => source.localPaths);
+    const scan = await scanLocalRoots(args.paths, args.maxDepth, exec.signal, { priorityPaths });
+    if (existingLocalSources === null) scan.warnings.push('无法读取已有本机仓库源，覆盖情况未知');
+    for (const repository of scan.repositories) {
+      repository.coveredBy = existingLocalSources?.filter(source => coversRepository(source, repository.folder, repository.repoPath))
+        .map(source => source.id) ?? null;
+    }
+    return { ...scan, existingLocalSources };
+  });
 
   registerTool('zhoubao_configure_local_source', '在用户确认 DSH 审批后新增或更新周报的本机仓库源。', {
-    type: 'object', additionalProperties: false, required: ['name', 'localPaths'],
+    type: 'object', additionalProperties: false, required: ['name'],
     properties: {
       id: { type: 'string', description: '现有本机仓库源的 ID。省略时新增仓库源。' },
       name: { type: 'string', description: '仓库源名称' },
-      localPaths: { type: 'array', items: { type: 'string' }, description: '一个或多个可读的绝对目录路径' },
+      localPaths: { type: 'array', items: { type: 'string' }, description: '一个或多个可读的绝对目录路径。新增时必填，更新时可省略以保留原目录。' },
       maxDepth: { ...depthParameter, description: '新增时默认 2 层，更新时默认保留原值' },
       commitEmails: { type: 'array', items: { type: 'string' }, description: '提交邮箱。空数组表示使用每个仓库的 git config user.email。' },
       repos: { type: 'array', items: { type: 'string' }, description: '限定仓库名或扫描结果的 repoPath。空数组表示包含所有仓库。' },
@@ -357,15 +377,16 @@ export function apply(ctx) {
   }, async (args, exec) => {
     const name = typeof args.name === 'string' ? args.name.trim() : '';
     if (!name) throw new RepositoryError('bad-request', '请填写本机仓库源名称');
-    if (!Array.isArray(args.localPaths)) throw new RepositoryError('bad-request', '请提供本机目录列表');
-    const localPaths = normalizeLocalPaths(args.localPaths);
     const signal = exec?.signal;
-    await validatePaths(localPaths, signal);
     if (!exec?.agent || !exec.callId) throw new RepositoryError('approval-unavailable', '需要在 Work 会话中确认');
     const snapshot = args.id === undefined ? null : await connections.snapshot();
     const current = snapshot?.sources.find(source => source.id === args.id);
     if (snapshot && !current) throw new RepositoryError('not-found', '仓库源不存在');
     if (current && current.provider !== 'local') throw new RepositoryError('bad-request', '只能更新本机仓库源');
+    const paths = args.localPaths === undefined ? current?.localPaths : args.localPaths;
+    if (!Array.isArray(paths)) throw new RepositoryError('bad-request', '请提供本机目录列表');
+    const localPaths = normalizeLocalPaths(paths);
+    await validatePaths(localPaths, signal);
     const maxDepth = args.maxDepth ?? current?.maxDepth ?? 2;
     if (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 4) {
       throw new RepositoryError('bad-request', '扫描深度必须是 1 至 4 的整数');
@@ -376,22 +397,18 @@ export function apply(ctx) {
     }
     const repos = stringList(args.repos ?? current?.repos, /\r?\n/u);
     const enabled = args.enabled ?? current?.enabled ?? true;
-    const scan = await scanLocalRoots(localPaths, maxDepth, signal);
-    const discoveredRepoCount = scan.repositories.length;
     const directories = JSON.stringify(localPaths);
     const listedRepos = JSON.stringify(repos);
     const zh = [
       `${current ? '更新' : '新增'}本机仓库源 ${JSON.stringify(name)}`,
-      `目录 ${directories} · 扫描深度 ${maxDepth} · 发现 ${discoveredRepoCount} 个 Git 仓库`,
+      `目录 ${directories} · 扫描深度 ${maxDepth}`,
       `提交邮箱 ${commitEmails.join(', ') || '使用各仓库的 Git 配置'} · 仓库 ${repos.length ? listedRepos : '全部'} · ${enabled ? '启用' : '停用'}`,
-      scan.warnings.length ? '部分目录或仓库未能完整扫描' : '',
-    ].filter(Boolean).join('\n');
+    ].join('\n');
     const en = [
       `${current ? 'Update' : 'Add'} local repository source ${JSON.stringify(name)}`,
-      `Directories ${directories} · Scan depth ${maxDepth} · ${discoveredRepoCount} Git repositories found`,
+      `Directories ${directories} · Scan depth ${maxDepth}`,
       `Commit emails ${commitEmails.join(', ') || 'from each repository’s Git config'} · Repositories ${repos.length ? listedRepos : 'all'} · ${enabled ? 'Enabled' : 'Disabled'}`,
-      scan.warnings.length ? 'Some directories or repositories could not be scanned completely' : '',
-    ].filter(Boolean).join('\n');
+    ].join('\n');
     const decision = await ctx.approval.request({
       agent: exec.agent, callId: exec.rootCallId ?? exec.callId, toolName: 'zhoubao_configure_local_source',
       reason: zh, displayReason: { zh, en }, signal,
@@ -402,7 +419,7 @@ export function apply(ctx) {
       id: args.id, provider: 'local', name, localPaths, maxDepth, commitEmails, repos, enabled,
     }, signal, snapshot?.revision);
     cache.clear();
-    return { ok: true, source, discoveredRepoCount };
+    return { ok: true, source };
   }, true);
 
   registerTool('gitlab_collect', '按时间范围读取本人仓库提交，按逻辑项目归组并分配 5% 整数倍的占比。complete=false 表示部分仓库读取失败，必须说明遗漏。', {

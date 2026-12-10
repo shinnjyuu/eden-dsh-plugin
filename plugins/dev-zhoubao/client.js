@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
       addPaths: '添加目录', removePath: '移除', removeFolder: '移除 {path}', roots: '位置', breadcrumbs: '当前路径',
       parent: '上级目录', enter: '进入', enterFolder: '进入 {name}', selectCurrent: '选择当前目录',
       selectedFolders: '已选 {n} 个目录', addSelected: '添加已选', loadingFolders: '正在读取目录…', noFolders: '此目录没有可浏览的子目录',
-      scanWithAI: '让 AI 帮我扫描配置', depth: '扫描深度（1–4 层）', emails: '提交邮箱（可选，逗号分隔）',
+      scanWithAI: '在 Work 中扫描配置', depth: '扫描深度（1–4 层）', emails: '提交邮箱（可选，逗号分隔）',
       repos: '限定仓库（可选，每行一个 owner/repo）', repoLocal: '限定仓库（可选，每行一个仓库名或 owner/repo）',
       localHint: '留空时使用每个仓库的 git config user.email。', remoteHint: '留空时使用平台账号的提交身份。',
       noSources: '尚未配置仓库源', allOff: '所有仓库源均已停用', refresh: '刷新提交', discuss: '去对话生成周报',
@@ -37,7 +37,7 @@ window.__ModuleLoader__.load({
       addPaths: 'Add paths', removePath: 'Remove', removeFolder: 'Remove {path}', roots: 'Locations', breadcrumbs: 'Current path',
       parent: 'Up one level', enter: 'Open', enterFolder: 'Open {name}', selectCurrent: 'Select current folder',
       selectedFolders: '{n} folders selected', addSelected: 'Add selected', loadingFolders: 'Reading folders…', noFolders: 'No browsable subfolders',
-      scanWithAI: 'Scan and configure with AI',
+      scanWithAI: 'Scan & configure in Work',
       depth: 'Scan depth (1–4 levels)', emails: 'Commit emails (optional, comma-separated)',
       repos: 'Limit repositories (optional, one owner/repo per line)', repoLocal: 'Limit repositories (optional, one name or owner/repo per line)',
       localHint: 'Defaults to git config user.email in each repository.', remoteHint: 'Defaults to your platform identity.',
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
     }
 
     const providerName = (value, t) => value === 'local' ? t('local') : platforms[value][0];
-    const scanPrompt = '请使用 zhoubao_scan_local 帮我扫描本机 Git 仓库目录，并协助用 zhoubao_configure_local_source 配置周报的本机仓库源。';
+    const scanPrompt = '请先调用 zhoubao_scan_local 扫描本机 Git 仓库，结合最近提交时间和已有配置推荐合适的本机目录与邮箱，方案明确时直接调用 zhoubao_configure_local_source 发起审批配置。';
 
     function directoryKey(path, windowsPaths) {
       const windows = windowsPaths ?? /^(?:[a-z]:[\\/]|\\\\)/iu.test(path);
@@ -314,6 +314,23 @@ window.__ModuleLoader__.load({
       const enabled = sources.filter(s => s.enabled).length;
       const [period, setPeriod] = React.useState('本周');
       const [revision, refresh] = React.useReducer(n => n + 1, 0);
+      const lastCheck = React.useRef(Date.now());
+      const { open, check } = connection;
+      React.useEffect(() => {
+        function refreshOnReturn() {
+          const now = Date.now();
+          if (open || document.visibilityState !== 'visible' || now - lastCheck.current < 3000) return;
+          lastCheck.current = now;
+          check();
+          refresh();
+        }
+        document.addEventListener('visibilitychange', refreshOnReturn);
+        window.addEventListener('focus', refreshOnReturn);
+        return () => {
+          document.removeEventListener('visibilitychange', refreshOnReturn);
+          window.removeEventListener('focus', refreshOnReturn);
+        };
+      }, [open, check]);
       const read = panel.useRead(api, 'collect', state.status === 'ready' ? { range: period } : null, revision, true);
       const data = read.value;
       const prompt = data && '请用 gitlab-weekly-report 生成我的' + period + '开发周报。统计周期 ' + data.range.since + ' ～ ' +

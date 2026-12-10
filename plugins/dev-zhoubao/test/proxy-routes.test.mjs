@@ -207,7 +207,7 @@ test('the proxy is owner-only, sealed at rest, and groups commits into shares', 
 
   await t.test('the weekly workflow registers its skill and local setup tools', async () => {
     const skill = server.sections.find(section => section.name === 'gitlab-weekly-report');
-    assert.match(skill.content, /zhoubao_scan_local.*zhoubao_configure_local_source/u);
+    assert.match(skill.content, /zhoubao_scan_local，省略 paths.*lastCommitDate、existingLocalSources 和 coveredBy.*直接调用 zhoubao_configure_local_source.*DSH 审批卡确认一次/su);
     assert.deepEqual([...server.tools.keys()].sort(), [
       'gitlab_collect', 'gitlab_commit_diff', 'gitlab_file_slice', 'weekly_render',
       'zhoubao_configure_local_source', 'zhoubao_scan_local',

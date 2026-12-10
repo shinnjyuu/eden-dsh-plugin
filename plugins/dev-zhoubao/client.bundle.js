@@ -281,7 +281,6 @@ window.__ModuleLoader__.load({
       async function openChatWithPrompt(ctx, text) {
         const doc = globalThis.document;
         ctx.layout?.selectPanel?.(null);
-        let pendingInput;
         for (let frame = 0; doc && frame < 16; frame++) {
           await new Promise(resolve => (globalThis.requestAnimationFrame ?? setTimeout)(resolve));
           if (ctx.layout?.panelInfo?.getSnapshot().activePanelId != null) return 'cancelled';
@@ -291,13 +290,18 @@ window.__ModuleLoader__.load({
           const scope = main ?? doc;
           const surface = Array.from(scope.querySelectorAll('[data-conversation-content]:not([data-conversation-variant="embedded"])'))
             .find(node => node.getClientRects().length && !node.closest('[inert]'));
+          const selector = '[data-composer-input][contenteditable="true"], textarea[data-composer-input], [data-composer-card] textarea';
+          const editor = (surface ?? scope).querySelector(selector);
+          if (!editor?.getClientRects().length || editor.closest('[inert], [data-conversation-variant="embedded"]')) continue;
           const id = surface?.dataset.conversationSession;
           const binding = id && ctx.sessions?.binding?.(id);
           const input = binding && ctx.conversation?.input?.for?.(binding.ctx);
-          pendingInput = input;
-          const selector = '[data-composer-input][contenteditable="true"], textarea[data-composer-input], [data-composer-card] textarea';
-          const editor = (surface ?? main)?.querySelector(selector) ?? (!main && !surface ? doc.querySelector(selector) : null);
-          if (!editor?.getClientRects().length || editor.disabled || editor.readOnly || editor.closest('[inert], [data-conversation-variant="embedded"]')) continue;
+          const draft = editor.tagName === 'TEXTAREA' ? editor.value : editor.textContent;
+          if (draft?.trim() || input?.state?.getSnapshot()?.draft?.trim()) {
+            await globalThis.navigator.clipboard.writeText(text);
+            return 'copied-preserve-draft';
+          }
+          if (editor.disabled || editor.readOnly) continue;
           if (input) {
             try {
               input.setDraft(text);
@@ -324,13 +328,6 @@ window.__ModuleLoader__.load({
           }
           return 'prefilled';
         }
-        if (pendingInput) {
-          try {
-            pendingInput.setDraft(text);
-            pendingInput.focus();
-            return 'prefilled';
-          } catch { /* The conversation may have closed while mounting. */ }
-        }
         await globalThis.navigator.clipboard.writeText(text);
         return 'copied';
       }
@@ -338,21 +335,23 @@ window.__ModuleLoader__.load({
       function DiscussInChat({ ctx, prompt, label = '去对话中讨论', secondary = false, onOpen }) {
         async function open() {
           onOpen?.();
-          let copied = false;
+          let outcome;
           try {
-            if (await openChatWithPrompt(ctx, prompt) !== 'copied') return;
-            copied = true;
+            outcome = await openChatWithPrompt(ctx, prompt);
+            if (outcome === 'prefilled' || outcome === 'cancelled') return;
           } catch { /* Offer selectable text when clipboard access is unavailable. */ }
           if (!globalThis.document) return;
           // The button has unmounted after navigation. Show the hint on Work itself.
           const hint = document.createElement('div');
           hint.setAttribute('role', 'status');
-          hint.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9999;background:#18181b;color:white;border-radius:6px;padding:8px 14px';
-          hint.textContent = copied ? '已复制提示词，可粘贴到对话。' : '预填失败，可手动复制提示词。';
-          if (!copied) {
+          hint.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:9999;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l4);border-radius:6px;padding:8px 14px';
+          hint.textContent = outcome === 'copied-preserve-draft' ? '当前对话框已有草稿，已复制提示词，可按需粘贴。'
+            : outcome === 'copied' ? '已复制提示词，可粘贴到对话。' : '可手动复制提示词。';
+          if (!outcome) {
             const field = document.createElement('textarea');
             field.value = prompt;
             field.readOnly = true;
+            field.setAttribute('aria-label', '可复制的提示词');
             hint.append(field);
           }
           document.body.append(hint);
@@ -520,7 +519,7 @@ window.__ModuleLoader__.load({
       addPaths: '添加目录', removePath: '移除', removeFolder: '移除 {path}', roots: '位置', breadcrumbs: '当前路径',
       parent: '上级目录', enter: '进入', enterFolder: '进入 {name}', selectCurrent: '选择当前目录',
       selectedFolders: '已选 {n} 个目录', addSelected: '添加已选', loadingFolders: '正在读取目录…', noFolders: '此目录没有可浏览的子目录',
-      scanWithAI: '让 AI 帮我扫描配置', depth: '扫描深度（1–4 层）', emails: '提交邮箱（可选，逗号分隔）',
+      scanWithAI: '在 Work 中扫描配置', depth: '扫描深度（1–4 层）', emails: '提交邮箱（可选，逗号分隔）',
       repos: '限定仓库（可选，每行一个 owner/repo）', repoLocal: '限定仓库（可选，每行一个仓库名或 owner/repo）',
       localHint: '留空时使用每个仓库的 git config user.email。', remoteHint: '留空时使用平台账号的提交身份。',
       noSources: '尚未配置仓库源', allOff: '所有仓库源均已停用', refresh: '刷新提交', discuss: '去对话生成周报',
@@ -536,7 +535,7 @@ window.__ModuleLoader__.load({
       addPaths: 'Add paths', removePath: 'Remove', removeFolder: 'Remove {path}', roots: 'Locations', breadcrumbs: 'Current path',
       parent: 'Up one level', enter: 'Open', enterFolder: 'Open {name}', selectCurrent: 'Select current folder',
       selectedFolders: '{n} folders selected', addSelected: 'Add selected', loadingFolders: 'Reading folders…', noFolders: 'No browsable subfolders',
-      scanWithAI: 'Scan and configure with AI',
+      scanWithAI: 'Scan & configure in Work',
       depth: 'Scan depth (1–4 levels)', emails: 'Commit emails (optional, comma-separated)',
       repos: 'Limit repositories (optional, one owner/repo per line)', repoLocal: 'Limit repositories (optional, one name or owner/repo per line)',
       localHint: 'Defaults to git config user.email in each repository.', remoteHint: 'Defaults to your platform identity.',
@@ -562,7 +561,7 @@ window.__ModuleLoader__.load({
     }
 
     const providerName = (value, t) => value === 'local' ? t('local') : platforms[value][0];
-    const scanPrompt = '请使用 zhoubao_scan_local 帮我扫描本机 Git 仓库目录，并协助用 zhoubao_configure_local_source 配置周报的本机仓库源。';
+    const scanPrompt = '请先调用 zhoubao_scan_local 扫描本机 Git 仓库，结合最近提交时间和已有配置推荐合适的本机目录与邮箱，方案明确时直接调用 zhoubao_configure_local_source 发起审批配置。';
 
     function directoryKey(path, windowsPaths) {
       const windows = windowsPaths ?? /^(?:[a-z]:[\\/]|\\\\)/iu.test(path);
@@ -813,6 +812,23 @@ window.__ModuleLoader__.load({
       const enabled = sources.filter(s => s.enabled).length;
       const [period, setPeriod] = React.useState('本周');
       const [revision, refresh] = React.useReducer(n => n + 1, 0);
+      const lastCheck = React.useRef(Date.now());
+      const { open, check } = connection;
+      React.useEffect(() => {
+        function refreshOnReturn() {
+          const now = Date.now();
+          if (open || document.visibilityState !== 'visible' || now - lastCheck.current < 3000) return;
+          lastCheck.current = now;
+          check();
+          refresh();
+        }
+        document.addEventListener('visibilitychange', refreshOnReturn);
+        window.addEventListener('focus', refreshOnReturn);
+        return () => {
+          document.removeEventListener('visibilitychange', refreshOnReturn);
+          window.removeEventListener('focus', refreshOnReturn);
+        };
+      }, [open, check]);
       const read = panel.useRead(api, 'collect', state.status === 'ready' ? { range: period } : null, revision, true);
       const data = read.value;
       const prompt = data && '请用 gitlab-weekly-report 生成我的' + period + '开发周报。统计周期 ' + data.range.since + ' ～ ' +
