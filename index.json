@@ -87,7 +87,7 @@
       },
       "versions": [
         {
-          "version": "1.2.0",
+          "version": "1.2.1",
           "publishTimestamp": null,
           "engines": {
             "dsh": ">=0.2.3-alpha.3 <0.3.0-0"
@@ -112,6 +112,7 @@
         "en": "Browse, search, and install public skills from SkillHub."
       },
       "author": "Tencent",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/main/icons/skillhub-plugin.png",
       "repository": {
         "url": "https://github.com/Tencent/skillhub",
         "directory": "dsh-plugin"
@@ -138,6 +139,7 @@
         "en": "Generative, interactive UI in the chat: a declarative component catalog plus sandboxed streaming HTML widgets, with incremental edits to an already-rendered interface."
       },
       "author": "dreamfarer-space",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/main/icons/deepseek-harness-intelligent-ui.png",
       "repository": {
         "url": "https://github.com/dreamfarer-space/deepseek-harness-intelligent-ui"
       },
@@ -163,6 +165,7 @@
         "en": "Animated transparent desktop pet with multi-pet support, custom pet packs, physics interactions, session status reactions, chat, and voice."
       },
       "author": "PC2005-cloud",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/main/icons/dsh-pet.png",
       "repository": {
         "url": "https://github.com/PC2005-cloud/dsh-pet"
       },

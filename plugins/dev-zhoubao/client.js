@@ -5,6 +5,7 @@ window.__ModuleLoader__.load({
     const primitives = require('@deepseek-ai/dsh-client-ui-primitives/client');
     // @eden-panel-ui
     const h = React.createElement;
+    const SidebarIcon = ({ size = 18 }) => h('img', { src: '__EDEN_DEV_ZHOUBAO_ICON__', width: size, height: size, alt: '' });
     const panelId = 'dev-zhoubao';
     const ns = 'dev-zhoubao.panel';
     const platforms = {
@@ -345,7 +346,7 @@ window.__ModuleLoader__.load({
           () => h(Panel, { ctx, t })));
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id: panelId, order: 22, locale: ns, label: () => t('panel'),
-        }, panel.Icon));
+        }, SidebarIcon));
       },
     };
   },
