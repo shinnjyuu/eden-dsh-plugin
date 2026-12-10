@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import childProcess, { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -8,7 +8,7 @@ import { dirname, join, parse } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createConnections, windowsCredentialProtection } from '../connection.js';
-import { browseDirectories, collectLocal, originPath, scanLocalRoots } from '../local-git.js';
+import { browseDirectories, collectLocal, coversRepository, gitCommand, originPath, parseWslPath, scanLocalRoots } from '../local-git.js';
 import { exec, host, memoryStore } from './host.mjs';
 
 const run = promisify(execFile);
@@ -48,6 +48,140 @@ async function fixtureRepo(folder, origin, email) {
   if (email) await git('config', 'user.email', email);
   return git;
 }
+
+test('WSL paths parse both UNC prefixes and normalize the Linux path on Windows', () => {
+  const checkout = '\\\\wsl.localhost\\Ubuntu\\home\\user\\repo';
+  for (const [path, linuxPath] of [
+    [checkout, '/home/user/repo'],
+    ['\\\\wsl$\\Ubuntu\\repo', '/repo'],
+    ['\\\\wsl.localhost\\Ubuntu', '/'],
+    ['//WSL.LOCALHOST/Ubuntu//home\\user///my repo/', '/home/user/my repo'],
+  ]) {
+    assert.deepEqual(parseWslPath(path, 'win32'), { distro: 'Ubuntu', linuxPath });
+  }
+  for (const path of ['\\\\wsl$\\-bad\\repo', '\\\\wsl$\\\\repo', '\\\\wsl$\\Ub\tuntu\\repo', 'D:\\project\\repo', null]) {
+    assert.equal(parseWslPath(path, 'win32'), null);
+  }
+  assert.equal(parseWslPath(checkout, 'linux'), null);
+});
+
+test('Git commands pass literal arguments and read-only settings into WSL', () => {
+  const args = ['log', '--author=<dev@example.org>', '--', 'file name.txt'];
+  const gitArgs = ['--no-pager', '--literal-pathspecs', '-c', 'log.showSignature=false', ...args];
+  assert.deepEqual(gitCommand('\\\\wsl$\\Ubuntu\\home\\user\\my repo', args, 'win32'), {
+    file: 'wsl.exe',
+    args: ['-d', 'Ubuntu', '--cd', '/home/user/my repo', '--shell-type', 'none', '--', 'env',
+      'GIT_NO_LAZY_FETCH=1', 'GIT_ALLOW_PROTOCOL=', 'GIT_TERMINAL_PROMPT=0', 'git', ...gitArgs],
+  });
+  assert.deepEqual(gitCommand('D:\\project\\repo', args, 'win32'), { file: 'git', args: gitArgs });
+  assert.deepEqual(gitCommand('/home/user/repo', args, 'linux'), { file: 'git', args: gitArgs });
+});
+
+test('source coverage treats WSL UNC prefixes as aliases and respects scope', () => {
+  const source = { localPaths: ['\\\\wsl$\\Ubuntu\\home\\u\\proj'], repos: [], maxDepth: 1 };
+  const folder = '\\\\wsl.localhost\\Ubuntu\\home\\u\\proj\\repo';
+  assert.equal(coversRepository(source, folder, repo, 'win32'), true);
+  assert.equal(coversRepository({ ...source, repos: ['repo'] }, folder, repo, 'win32'), true);
+  assert.equal(coversRepository({ ...source, repos: ['other'] }, folder, repo, 'win32'), false);
+  assert.equal(coversRepository(source, folder + '\\nested', repo, 'win32'), false);
+  assert.equal(coversRepository(source, folder.replace('Ubuntu', 'Debian'), repo, 'win32'), false);
+  assert.equal(coversRepository(source, folder.replace('\\proj\\', '\\Proj\\'), repo, 'win32'), false);
+});
+
+test('Windows local Git operations, scanning and browsing use WSL UNC paths',
+  { skip: process.platform !== 'win32' }, async t => {
+    const home = '\\\\wsl.localhost\\Ubuntu\\home';
+    const user = join(home, 'dev');
+    const code = join(user, 'code');
+    const checkout = join(code, 'project');
+    const checkoutAlias = checkout.replace('wsl.localhost', 'wsl$');
+    const priority = '\\\\wsl$\\Debian\\srv\\priority';
+    const directories = new Map([
+      [home, ['dev', '.hidden']], [user, ['code']], [code, ['project']],
+      [checkout, ['.git']], [checkoutAlias, ['.git']], [priority, ['.git']],
+    ]);
+    const missing = Object.assign(new Error('missing fixture directory'), { code: 'ENOENT' });
+    const mocks = [
+      t.mock.method(fs, 'access', async path => { if (!directories.has(path)) throw missing; }),
+      t.mock.method(fs, 'stat', async path => {
+        if (!directories.has(path)) throw missing;
+        return { isDirectory: () => true };
+      }),
+      t.mock.method(fs, 'realpath', async path => {
+        if (!directories.has(path)) throw missing;
+        return path;
+      }),
+      t.mock.method(fs, 'readdir', async path => {
+        if (!directories.has(path)) throw missing;
+        return directories.get(path).map(name => ({ name, isDirectory: () => true, isSymbolicLink: () => false }));
+      }),
+    ];
+    const email = 'wsl-user@example.org';
+    const filename = 'file name.txt';
+    const execute = t.mock.fn(async (file, args) => {
+      let stdout = '';
+      if (file === 'powershell.exe') stdout = parse(homedir()).root + '\r\n';
+      if (file === 'wsl.exe' && args[0] === '-l') {
+        stdout = '\uFEFFUbuntu\0\r\nDocker-Desktop\r\nDocker-Desktop_data\r\n-bad\r\nbad/name\r\nFedora\r\n';
+      }
+      if (args.includes('user.email')) stdout = email + '\n';
+      if (args.includes('--all')) stdout = [sha, email, now, 'Change', 'Change', ''].join('\0');
+      if (args.includes('--name-status')) stdout = ['A', filename, ''].join('\0');
+      if (args.includes('--patch')) stdout = '+line\n';
+      if (args.includes('rev-parse')) stdout = sha + '\n';
+      if (args.includes('cat-file')) stdout = 'blob\n';
+      if (args.includes('show') && args.includes('--no-textconv') && args.includes(sha + ':' + filename)) stdout = 'line\n';
+      return { stdout };
+    });
+    const original = childProcess.execFile;
+    childProcess.execFile = Object.assign(() => {}, { [promisify.custom]: execute });
+    syncBuiltinESMExports();
+    try {
+      const local = await import('../local-git.js?wsl-fixture');
+      assert.deepEqual(local.normalizeLocalPaths([checkout, checkoutAlias]), [checkout]);
+      const scan = await local.scanLocalRoots([], 2, undefined, { priorityPaths: [priority], timeoutMs: 20000 });
+      assert.deepEqual(scan.repositories.map(row => [row.folder, row.gitEmail]), [
+        [priority, email], [checkout, email],
+      ]);
+      const view = await local.browseDirectories(user);
+      assert.deepEqual(view.roots.filter(root => root.label.startsWith('WSL: ')), [{ label: 'WSL: Ubuntu', path: home }]);
+      const wslCalls = execute.mock.calls.map(call => call.arguments).filter(([file]) => file === 'wsl.exe');
+      const listing = wslCalls.filter(([, args]) => args[0] === '-l');
+      assert.equal(listing.length, 2);
+      for (const [, args, options] of listing) {
+        assert.deepEqual(args, ['-l', '-q', '--running']);
+        assert.equal(options.encoding, 'utf16le');
+      }
+      const git = wslCalls.filter(([, args]) => args.includes('git'));
+      assert.equal(git.length, 6);
+      for (const [, , options] of git) {
+        assert.equal(Object.hasOwn(options, 'cwd'), false);
+        assert.equal(options.timeout, 5000);
+      }
+
+      const scanCalls = execute.mock.callCount();
+      const source = { localPaths: [checkout, checkoutAlias], maxDepth: 1, repos: [], commitEmails: [] };
+      const limits = { messageChars: 400, diffChars: 4096, diffFiles: 10, fileBytes: 4096 };
+      const collected = await local.collectLocal(source, { author: [], ...range }, limits);
+      assert.equal(collected.checked, 1);
+      assert.deepEqual(collected.failed, []);
+      const [repository] = collected.repositories;
+      assert.deepEqual(repository.commits.map(commit => commit.sha), [sha]);
+      const folder = await local.localDirectory(source, repository.id);
+      assert.equal(folder, checkout);
+      const [change] = await local.localDiff(folder, { sha }, limits);
+      assert.equal(change.new_path, filename);
+      assert.equal(change.diff, '+line\n');
+      assert.equal(await local.localFile(folder, { ref: 'HEAD', path: filename }, limits), 'line\n');
+      const reads = execute.mock.calls.slice(scanCalls).map(call => call.arguments);
+      assert.ok(reads.every(([file, , options]) => file === 'wsl.exe' && !Object.hasOwn(options, 'cwd')));
+      assert.ok(reads.some(([, args]) => args.includes('--author=<' + email + '>')));
+    } finally {
+      childProcess.execFile = original;
+      for (const mock of mocks) mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
 
 test('the owner can browse directories, navigate ancestors, and identify Git markers', async t => {
   const root = await tempDirectory(t);

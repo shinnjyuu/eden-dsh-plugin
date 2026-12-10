@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, constants, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, posix, resolve, sep, win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { RepositoryError, commitRow, sourceFailure } from './repository.js';
 
@@ -15,11 +15,28 @@ const codeFolders = ['code', 'dev', 'Development', 'projects', 'project', 'work'
   'repos', 'repo', 'src', 'git', 'github', 'gitlab', 'gitee'];
 const codeFolderNames = new Set(codeFolders.map(name => name.toLowerCase()));
 const windows = process.platform === 'win32';
+const gitEnvironment = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0' };
 const maxScanRepos = 200;
 const maxScanDirectories = 4000;
 const metadataWorkers = 6;
 const compareNames = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }) || a.localeCompare(b, 'en');
-const pathKey = path => windows ? path.toLowerCase() : path;
+const validWslDistro = distro => Boolean(distro) && !distro.startsWith('-') && !/[\x00-\x1f\\/]/u.test(distro);
+const wslHome = distro => '\\\\wsl.localhost\\' + distro + '\\home';
+
+export function parseWslPath(targetPath, platform = process.platform) {
+  if (platform !== 'win32' || typeof targetPath !== 'string') return null;
+  const match = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)(?:\\(.*))?$/isu.exec(targetPath.replaceAll('/', '\\'));
+  if (!match || !validWslDistro(match[1])) return null;
+  const [, distro, subpath = ''] = match;
+  const linuxPath = ('/' + subpath.replaceAll('\\', '/')).replace(/\/+/gu, '/').replace(/\/$/u, '') || '/';
+  return { distro, linuxPath };
+}
+
+function pathKey(path) {
+  if (!windows) return path;
+  const wsl = parseWslPath(path);
+  return wsl ? '\\\\wsl.localhost\\' + wsl.distro.toLowerCase() + wsl.linuxPath.replaceAll('/', '\\') : path.toLowerCase();
+}
 
 export function normalizeLocalPaths(paths) {
   const unique = new Map();
@@ -55,6 +72,22 @@ async function readableDirectory(path) {
   }
 }
 
+async function runningWslDistros(signal) {
+  if (!windows) return [];
+  signal?.throwIfAborted();
+  try {
+    const { stdout } = await exec('wsl.exe', ['-l', '-q', '--running'], {
+      encoding: 'utf16le', signal, windowsHide: true, timeout: 1000,
+    });
+    signal?.throwIfAborted();
+    return stdout.replace(/[\uFEFF\0]/gu, '').split(/\r?\n/u).map(line => line.trim())
+      .filter(distro => validWslDistro(distro) && !/^docker-desktop(?:$|[-_])/iu.test(distro));
+  } catch {
+    signal?.throwIfAborted();
+    return [];
+  }
+}
+
 export async function browseDirectories(targetPath, signal) {
   if (targetPath !== undefined && typeof targetPath !== 'string') {
     throw new RepositoryError('bad-request', '目录路径必须是字符串');
@@ -69,6 +102,13 @@ export async function browseDirectories(targetPath, signal) {
   const roots = [{ label: basename(home) || home, path: home }];
   for (const path of rootPaths.filter(Boolean)) {
     if (path !== home) roots.push({ label: path, path });
+  }
+  for (const distro of await runningWslDistros(signal)) {
+    const path = wslHome(distro);
+    const key = pathKey(path);
+    if (!roots.some(root => pathKey(root.path) === key) && await readableDirectory(path)) {
+      roots.push({ label: 'WSL: ' + distro, path });
+    }
   }
   const breadcrumbs = [];
   for (let path = current; ; path = dirname(path)) {
@@ -92,15 +132,35 @@ export async function browseDirectories(targetPath, signal) {
   return { current, parent: breadcrumbs.at(-2)?.path ?? null, roots, breadcrumbs, entries };
 }
 
+export function gitCommand(cwd, args, platform = process.platform) {
+  const gitArgs = ['--no-pager', '--literal-pathspecs', '-c', 'log.showSignature=false', ...args];
+  const wsl = parseWslPath(cwd, platform);
+  if (!wsl) return { file: 'git', args: gitArgs };
+  return {
+    file: 'wsl.exe',
+    args: [
+      '-d', wsl.distro, '--cd', wsl.linuxPath,
+      // The shell would interpret Git arguments such as --author=<email>.
+      '--shell-type', 'none', '--', 'env',
+      ...Object.entries(gitEnvironment).map(([name, value]) => name + '=' + value),
+      'git', ...gitArgs,
+    ],
+  };
+}
+
 async function git(cwd, args, signal, { maxBuffer = 8 * 1024 * 1024, optional = false, truncate = false, timeout = 15000 } = {}) {
+  const command = gitCommand(cwd, args);
   try {
-    const { stdout } = await exec('git', ['--no-pager', '--literal-pathspecs', '-c', 'log.showSignature=false', ...args], {
-      cwd, signal, windowsHide: true, timeout, maxBuffer,
-      env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0' },
+    const { stdout } = await exec(command.file, command.args, {
+      signal, windowsHide: true, timeout, maxBuffer,
+      ...(command.file === 'git' ? { cwd, env: { ...process.env, ...gitEnvironment } } : {}),
     });
     return stdout;
   } catch (error) {
     signal?.throwIfAborted();
+    if (command.file === 'wsl.exe' && error.code === 'ENOENT') {
+      throw new RepositoryError('git-error', '未检测到 WSL（wsl.exe），无法读取 WSL 仓库');
+    }
     if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
       if (truncate) return error.stdout;
       throw new RepositoryError('too-large', 'Git 内容超过读取上限');
@@ -143,16 +203,23 @@ function inferProvider(origin) {
 }
 
 const hasGitMarker = entries => entries.some(entry => entry.name === '.git' && (entry.isDirectory() || entry.isFile()));
-const matchesRepoFilter = (source, folder, path) =>
-  !source.repos.length || source.repos.includes(path) || source.repos.includes(basename(folder));
+const matchesRepoFilter = (source, name, path) =>
+  !source.repos.length || source.repos.includes(path) || source.repos.includes(name);
 
-export function coversRepository(source, repoFolder, repoPath) {
-  if (!matchesRepoFilter(source, repoFolder, repoPath)) return false;
+export function coversRepository(source, repoFolder, repoPath, platform = process.platform) {
+  const paths = platform === 'win32' ? win32 : posix;
+  if (!matchesRepoFilter(source, paths.basename(repoFolder), repoPath)) return false;
+  const folder = paths.resolve(repoFolder);
+  const wsl = parseWslPath(folder, platform);
   return source.localPaths.some(root => {
-    const path = relative(pathKey(resolve(root)), pathKey(resolve(repoFolder)));
+    const resolved = paths.resolve(root);
+    const wslRoot = parseWslPath(resolved, platform);
+    if (wsl?.distro.toLowerCase() !== wslRoot?.distro.toLowerCase()) return false;
+    const path = wsl ? posix.relative(wslRoot.linuxPath, wsl.linuxPath) : paths.relative(resolved, folder);
     if (!path) return true;
+    const { sep, isAbsolute } = wsl ? posix : paths;
     const parts = path.split(sep);
-    const folderParts = resolve(repoFolder).split(sep).slice(-parts.length);
+    const folderParts = (wsl ? wsl.linuxPath : folder).split(sep).slice(-parts.length);
     return !isAbsolute(path) && parts[0] !== '..' && parts.length <= source.maxDepth &&
       folderParts.every(name => !skip.has(name));
   });
@@ -166,15 +233,16 @@ async function discover(source, signal) {
     signal?.throwIfAborted();
     try {
       const folder = await realpath(directory);
-      if ((walked.get(folder) ?? -1) >= remaining) return;
-      walked.set(folder, remaining);
+      const key = pathKey(folder);
+      if ((walked.get(key) ?? -1) >= remaining) return;
+      walked.set(key, remaining);
       const entries = await readDirectory(folder, signal);
-      if (hasGitMarker(entries) && !found.has(folder)) {
+      if (hasGitMarker(entries) && !found.has(key)) {
         const origin = await git(folder, ['remote', 'get-url', 'origin'], signal, { optional: true });
         const path = originPath(origin, folder);
-        if (matchesRepoFilter(source, folder, path)) {
+        if (matchesRepoFilter(source, basename(folder), path)) {
           const id = 'local-' + createHash('sha256').update(folder).digest('hex');
-          found.set(folder, { id, path, folder, origin });
+          found.set(key, { id, path, folder, origin });
         }
       }
       if (remaining > 0) {
@@ -235,7 +303,7 @@ async function* defaultScanTargets(priorityPaths, depth, signal) {
   function* targets(paths, remaining) {
     for (const path of normalizeLocalPaths(paths)) {
       const key = pathKey(path);
-      if (seen.has(key) || (windows && !fixed.has(pathKey(parse(path).root)))) continue;
+      if (seen.has(key) || (windows && !parseWslPath(path) && !fixed.has(pathKey(parse(path).root)))) continue;
       seen.add(key);
       yield { path, remaining };
     }
@@ -243,6 +311,22 @@ async function* defaultScanTargets(priorityPaths, depth, signal) {
   yield* targets(priorityPaths, depth);
   yield* targets([...codeFolders, 'Documents', 'Desktop'].map(name => join(home, name)), depth);
   yield* targets([home], 1);
+  for (const distro of await runningWslDistros(signal)) {
+    const home = wslHome(distro);
+    let users;
+    try {
+      users = await readDirectory(home, signal);
+    } catch {
+      signal.throwIfAborted();
+      continue;
+    }
+    for (const user of users.sort((a, b) => compareNames(a.name, b.name))) {
+      if (!user.isDirectory() || user.name.startsWith('.')) continue;
+      const directory = join(home, user.name);
+      yield* targets(codeFolders.map(name => join(directory, name)), depth);
+      yield* targets([directory], 1);
+    }
+  }
   for (const drive of drives) {
     const folders = await driveFolders(drive, signal);
     yield* targets(folders.filter(name => codeFolderNames.has(name.toLowerCase())).map(name => join(drive, name)),
@@ -316,7 +400,8 @@ async function enrichScan(repositories, deadline, warnings, signal) {
     const timeLeft = Math.ceil(deadline - performance.now());
     if (timeLeft <= 0) return '';
     try {
-      return (await git(folder, args, signal, { optional: true, timeout: Math.min(2500, timeLeft) })).trim();
+      const timeout = Math.min(parseWslPath(folder) ? 5000 : 2500, timeLeft);
+      return (await git(folder, args, signal, { optional: true, timeout })).trim();
     } catch (error) {
       signal.throwIfAborted();
       warnings.push(`${folder} · ${error.message}`);
