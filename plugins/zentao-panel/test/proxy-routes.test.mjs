@@ -213,11 +213,13 @@ test('single-product panel sends one native page with the correct ZenTao view', 
   assert.equal(upstream.mock.callCount(), 2);
 });
 
-test('all-product panel fetches one bounded page per product and coalesces filters until refresh or expiry', async t => {
+test('all-product panel fetches one bounded page per product and coalesces page and search reads per view', async t => {
   let now = 10_000;
   t.mock.method(Date, 'now', () => now);
   let directoryReads = 0;
-  let reads = 0;
+  const reads = { all: 0, assigntome: 0, unclosed: 0, openedbyme: 0 };
+  let allTotal = 200;
+  let failedProductId;
   let inFlight = 0;
   let concurrent = 0;
   t.mock.method(ZenTaoClient.prototype, 'getJson', async path => {
@@ -227,36 +229,148 @@ test('all-product panel fetches one bounded page per product and coalesces filte
       return { products: Array.from({ length: 7 }, (_, i) => ({ id: i + 1, name: 'Product ' + (i + 1) })) };
     }
     const product = Number(url.pathname.match(/^\/products\/(\d+)\/bugs$/)?.[1]);
+    const browseType = url.searchParams.get('browseType');
+    assert.ok(Object.hasOwn(reads, browseType));
     assert.equal(url.searchParams.get('page'), '1');
-    assert.equal(url.searchParams.get('limit'), '60');
-    assert.equal(url.searchParams.get('browseType'), 'all');
+    assert.equal(url.searchParams.get('limit'), browseType === 'all' ? '60' : '200');
+    reads[browseType] += 1;
+    if (product === failedProductId) throw new Error('Fixture product unavailable');
     concurrent = Math.max(concurrent, ++inFlight);
-    reads += 1;
     await Promise.resolve();
     inFlight -= 1;
-    return { total: 200, bugs: Array.from({ length: 60 }, (_, i) => ({
-      id: product * 100 - i, title: 'Fixture ' + product, assignedTo: i % 2 ? config.account : 'other', status: 'active',
-    })) };
+    const bugs = Array.from({ length: 60 }, (_, i) => ({
+      id: product * 100 - i, title: 'Fixture ' + product, status: 'active',
+      assignedTo: i % 2 ? config.account : 'other', openedBy: i % 3 === 0 ? config.account : 'other',
+    })).filter(bug => {
+      if (browseType === 'assigntome') return bug.assignedTo === config.account;
+      if (browseType === 'openedbyme') return bug.openedBy === config.account;
+      return true;
+    });
+    return { total: browseType === 'all' ? allTotal : bugs.length, bugs };
   });
   const route = registerRoutes().get('/zentao-api');
   const read = async (args = {}, action = 'productBugs') => JSON.parse((await request(route, owner, { body: { action, args } })).content);
   assert.equal((await read({}, 'checkConnection')).state.status, 'ready');
-  const [first, second, search] = await Promise.all([
-    read({ view: 'all' }), read({ view: 'all', page: 2 }), read({ view: 'assignedToMe', query: 'fixture 7' }),
+  const [first, second, allSearch] = await Promise.all([
+    read({ view: 'all' }), read({ view: 'all', page: 2 }), read({ view: 'all', query: 'fixture 7' }),
   ]);
   assert.deepEqual([first.page, first.items.length, first.total, first.totalPages, first.hasMore], [1, 20, 420, 21, true]);
-  assert.deepEqual([first.items[0].id, second.items[0].id, search.items[0].id, search.total], [700, 680, 699, 30]);
+  assert.deepEqual([first.items[0].id, second.items[0].id, allSearch.items[0].id], [700, 680, 700]);
   assert.deepEqual(first.incompleteProductIds.sort(), [1, 2, 3, 4, 5, 6, 7]);
-  assert.deepEqual([directoryReads, reads, concurrent], [1, 7, 5]);
-  assert.equal((await read({ refresh: true })).products.length, 7);
-  assert.deepEqual([directoryReads, reads], [2, 14]);
-  now += 30_001;
+  assert.deepEqual(first.counts, { all: 420 });
+  assert.deepEqual(allSearch.counts, { all: 60 });
+  assert.deepEqual([directoryReads, reads.all, concurrent], [1, 7, 5]);
+
+  const [assigned, assignedPage, assignedSearch] = await Promise.all([
+    read({ view: 'assignedToMe' }), read({ view: 'assignedToMe', page: 2 }),
+    read({ view: 'assignedToMe', query: 'fixture 7' }),
+  ]);
+  assert.deepEqual([assigned.items[0].id, assignedPage.items[0].id, assignedSearch.items[0].id], [699, 659, 699]);
+  assert.deepEqual(assigned.incompleteProductIds, []);
+  assert.deepEqual(assigned.counts, { assignedToMe: 210 });
+  assert.deepEqual(assignedSearch.counts, { assignedToMe: 30 });
+  assert.deepEqual((await read({ view: 'unclosed' })).counts, { unclosed: 420 });
+  assert.deepEqual((await read({ view: 'openedByMe' })).counts, { openedByMe: 140 });
+  assert.deepEqual(reads, { all: 7, assigntome: 7, unclosed: 7, openedbyme: 7 });
+  assert.equal(directoryReads, 1);
+
+  assert.equal((await read({ view: 'assignedToMe', refresh: true })).products.length, 7);
   assert.equal((await read({ view: 'all' })).total, 420);
-  assert.deepEqual([directoryReads, reads], [3, 21]);
+  assert.deepEqual([directoryReads, reads.all, reads.assigntome], [2, 14, 14]);
+
+  now += 30_001;
+  allTotal = 60;
+  const complete = await read({ view: 'all' });
+  assert.deepEqual(complete.incompleteProductIds, []);
+  assert.deepEqual(complete.failedProductIds, []);
+  assert.deepEqual(complete.counts, { all: 420, unclosed: 420, assignedToMe: 210, openedByMe: 140 });
+  assert.deepEqual((await read({ view: 'all', query: 'fixture 7' })).counts, { all: 60, unclosed: 60, assignedToMe: 30, openedByMe: 20 });
+  assert.equal((await read({ view: 'assignedToMe' })).total, 210);
+  assert.deepEqual([directoryReads, reads.all, reads.assigntome], [3, 21, 21]);
+
+  failedProductId = 7;
   const saved = await read({ ...config, password: 'different-fixture' }, 'saveConnection');
   assert.equal(saved.ok, true, saved.message);
-  assert.equal((await read({ view: 'all' })).total, 420);
-  assert.deepEqual([directoryReads, reads], [4, 28]);
+  const partial = await read({ view: 'all' });
+  assert.deepEqual(partial.failedProductIds, [7]);
+  assert.deepEqual(partial.incompleteProductIds, []);
+  assert.deepEqual(partial.counts, { all: 360 });
+  assert.equal((await read({ view: 'assignedToMe' })).total, 180);
+  assert.deepEqual([directoryReads, reads.all, reads.assigntome], [4, 28, 28]);
+});
+
+test('all-product assigned bugs include older bug #5233 and exclude closed assignments', async t => {
+  const bugs = Array.from({ length: 201 }, (_, i) => ({
+    id: 5500 - i, status: 'closed', assignedTo: i === 0 ? config.account : 'other',
+  }));
+  bugs.push({ id: 5233, status: 'active', assignedTo: config.account });
+  t.mock.method(ZenTaoClient.prototype, 'products', async () => [{ id: 4 }]);
+  const upstream = t.mock.method(ZenTaoClient.prototype, 'getJson', async path => {
+    const params = new URL(path, config.baseURL).searchParams;
+    const matches = params.get('browseType') === 'assigntome' ? bugs.filter(bug => bug.assignedTo === config.account) : bugs;
+    return { total: matches.length, bugs: matches.slice(0, Number(params.get('limit'))) };
+  });
+  const route = registerRoutes().get('/zentao-api');
+  const read = async view => JSON.parse((await request(route, owner, {
+    body: { action: 'productBugs', args: { productId: 'all', view } },
+  })).content);
+  const recent = await read('all');
+  assert.equal(recent.total, 60);
+  assert.deepEqual(recent.incompleteProductIds, [4]);
+  assert.ok(!recent.items.some(bug => bug.id === 5233));
+
+  const assigned = await read('assignedToMe');
+  assert.equal(assigned.ok, true, assigned.message);
+  assert.deepEqual(assigned.items.map(bug => bug.id), [5233]);
+  assert.deepEqual(assigned.counts, { assignedToMe: 1 });
+  assert.deepEqual(assigned.incompleteProductIds, []);
+  assert.equal(upstream.mock.callCount(), 2);
+  const url = new URL(upstream.mock.calls[1].arguments[0], config.baseURL);
+  assert.equal(url.pathname, '/products/4/bugs');
+  assert.equal(url.searchParams.get('browseType'), 'assigntome');
+  assert.equal(url.searchParams.get('limit'), '200');
+});
+
+test('panel detects server-clamped pages and reports empty snapshots with upstream totals as incomplete', async t => {
+  const api = new ZenTaoClient();
+  api.configure(config);
+  t.mock.method(api, 'products', async () => [{ id: 4 }, { id: 5 }]);
+  t.mock.method(api, 'getJson', async path => {
+    const url = new URL(path, config.baseURL);
+    assert.equal(url.searchParams.get('limit'), '200');
+    const bugs = url.pathname === '/products/4/bugs' ? Array.from({ length: 60 }, (_, i) => ({
+      id: 150 - i, status: 'active', assignedTo: config.account,
+    })) : [];
+    return { bugs, total: 150 };
+  });
+  const view = 'assignedToMe';
+  const clamped = await api.browseItems('bugs', { productId: 4, view, pageSize: 200 });
+  assert.deepEqual([clamped.items.length, clamped.total, clamped.hasMore], [60, 150, true]);
+  const empty = await api.browseItems('bugs', { productId: 5, view, pageSize: 200 });
+  assert.deepEqual([empty.items.length, empty.total, empty.hasMore], [0, 150, false]);
+
+  const snapshot = await api.browseItems('bugs', { view });
+  assert.deepEqual(snapshot.incompleteProductIds.sort(), [4, 5]);
+  assert.deepEqual(snapshot.failedProductIds, []);
+  assert.deepEqual(snapshot.counts, { assignedToMe: 60 });
+});
+
+test('account filters match case-insensitively and safely skip null account fields', async t => {
+  const api = new ZenTaoClient();
+  api.configure({ ...config, account: 'Fixture-User' });
+  t.mock.method(api, 'products', async () => [{ id: 4 }]);
+  t.mock.method(api, 'getJson', async () => ({ bugs: [
+    { id: 3, status: 'resolved', assignedTo: 'fixture-user', openedBy: null },
+    { id: 2, status: 'active', assignedTo: null, openedBy: 'fixture-user' },
+    { id: 1, status: 'closed', assignedTo: 'fixture-user', openedBy: 'fixture-user' },
+  ] }));
+  const assigned = await api.browseItems('bugs', { view: 'assignedToMe' });
+  const opened = await api.browseItems('bugs', { view: 'openedByMe' });
+  assert.deepEqual(assigned.items.map(bug => bug.id), [3]);
+  assert.deepEqual(opened.items.map(bug => bug.id), [2, 1]);
+  const work = await api.listItems('bugs', { view: 'assignedToMe' });
+  assert.deepEqual(work.bugs.map(bug => bug.id), [3]);
+  assert.deepEqual(work.counts, { all: 3, unclosed: 2, assignedToMe: 1, openedByMe: 2 });
 });
 
 test('single-product pagination handles a full final page when ZenTao omits totals', async t => {

@@ -8,6 +8,7 @@ const ROUTE_PREFIX = '/zentao-api';
 const DEFAULT_BASE = '';
 const PANEL_CACHE_TTL = 30_000;
 const PANEL_RECENT_LIMIT = 60;
+const PANEL_FILTERED_LIMIT = 200;
 const PRODUCT_VIEWS = {
   bugs: { all: 'all', unclosed: 'unclosed', assignedToMe: 'assigntome', openedByMe: 'openedbyme' },
   stories: { all: 'allstory', unclosed: 'unclosed', assignedToMe: 'assignedtome', openedByMe: 'openedbyme' },
@@ -307,7 +308,7 @@ class ZenTaoClient {
     signal?.throwIfAborted();
     let entry = this.panelCache.get(key);
     if (!entry || entry.expiresAt <= Date.now()) {
-      // The in-flight request is shared across page, filter and search changes.
+      // Share in-flight requests that use the same cache key.
       entry = { expiresAt: Infinity, result: null };
       const cacheSignal = this.panelReads.signal;
       entry.result = load(cacheSignal).then(value => {
@@ -342,12 +343,15 @@ class ZenTaoClient {
       return { ...row, product: row.product ?? productId };
     });
     const total = totalRecords(data);
-    const hasMore = total != null ? page * pageSize < total : items.length === pageSize;
+    const hasMore = total != null
+      ? items.length > 0 && (page - 1) * pageSize + items.length < total
+      : items.length === pageSize;
     return { items, total: total ?? (hasMore || (page > 1 && !items.length) ? null : (page - 1) * pageSize + items.length), hasMore };
   }
 
-  async panelSnapshot(entity, productId, signal) {
+  async panelSnapshot(entity, productId, view = 'all', signal) {
     const products = productId === 'all' ? await this.panelProducts(signal) : [{ id: productId }];
+    const limit = view === 'all' ? PANEL_RECENT_LIMIT : PANEL_FILTERED_LIMIT;
     const rows = new Map();
     const failedProductIds = [];
     const incompleteProductIds = [];
@@ -357,9 +361,9 @@ class ZenTaoClient {
         const { id, name } = products[next++];
         try {
           if (!Number.isSafeInteger(Number(id)) || Number(id) < 1) throw new Error('产品编号无效');
-          const { items, hasMore } = await this.productPage(entity, Number(id), 'all', 1, PANEL_RECENT_LIMIT, signal);
+          const { items, total, hasMore } = await this.productPage(entity, Number(id), view, 1, limit, signal);
           for (const item of items) rows.set(String(item.id), { ...item, productName: name ?? null });
-          if (hasMore) incompleteProductIds.push(id);
+          if (hasMore || (total != null && items.length < total)) incompleteProductIds.push(id);
         } catch (error) {
           signal.throwIfAborted();
           if (error.status === 401) throw error;
@@ -407,13 +411,16 @@ class ZenTaoClient {
         failedProductIds: [], incompleteProductIds: [] };
     }
 
-    const snapshot = await this.cachedPanelRead(JSON.stringify([entity, id]), cacheSignal => this.panelSnapshot(entity, id, cacheSignal), signal);
+    const snapshot = await this.cachedPanelRead(JSON.stringify([entity, id, view]),
+      cacheSignal => this.panelSnapshot(entity, id, view, cacheSignal), signal);
     const { rows, failedProductIds, incompleteProductIds } = snapshot;
     const matches = rows.filter(row => [row.id, row.title, row.assignedTo, row.productName, row.keywords].join(' ').toLowerCase().includes(needle));
     const filters = this.itemFilters();
-    const counts = Object.fromEntries(Object.entries(filters).map(([key, filter]) => [key, matches.filter(filter).length]));
     const filtered = matches.filter(filters[view]);
     const total = filtered.length;
+    const counts = view === 'all' && incompleteProductIds.length === 0 && failedProductIds.length === 0
+      ? Object.fromEntries(Object.entries(filters).map(([key, filter]) => [key, matches.filter(filter).length]))
+      : { [view]: total };
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     page = Math.min(page, totalPages);
     return { items: filtered.slice((page - 1) * pageSize, page * pageSize), page, pageSize, total, totalPages,
@@ -421,11 +428,13 @@ class ZenTaoClient {
   }
 
   itemFilters() {
-    const account = this.credentials.account;
+    const account = String(this.credentials?.account ?? '').toLowerCase();
+    const sameAccount = value => typeof value === 'string' && value.toLowerCase() === account;
     return {
-      all: () => true, unclosed: row => row.status !== 'closed',
-      assignedToMe: row => row.status !== 'closed' && row.assignedTo === account,
-      openedByMe: row => row.openedBy === account,
+      all: () => true,
+      unclosed: row => row.status !== 'closed',
+      assignedToMe: row => row.status !== 'closed' && sameAccount(row.assignedTo),
+      openedByMe: row => sameAccount(row.openedBy),
     };
   }
 
