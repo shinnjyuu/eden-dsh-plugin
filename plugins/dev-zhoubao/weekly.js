@@ -157,7 +157,7 @@ export function allocatePercentages(weights, fixed) {
   const entries = Object.entries(weights ?? {});
   if (entries.length === 0) return {};
   const names = entries.map(([name]) => name);
-  const pinned = {};
+  const pinned = Object.create(null);
   let pinnedUnits = 0;
   for (const [name, value] of Object.entries(fixed ?? {})) {
     if (!names.includes(name)) throw new RangeError(`指定占比包含本次周报里没有的项目：${name}`);
@@ -174,7 +174,7 @@ export function allocatePercentages(weights, fixed) {
   for (const name of flexible) checkWeight(name, weights[name]);
   if (remaining > 0 && flexible.length === 0) throw new RangeError('指定占比合计不足 100%，但没有可分配的项目');
 
-  const units = {};
+  const units = Object.create(null);
   if (remaining > 0) {
     // All-zero weights cannot rank: split the units evenly instead of dividing by zero.
     const totals = flexible.reduce((sum, name) => sum + weights[name], 0);
@@ -193,11 +193,7 @@ export function allocatePercentages(weights, fixed) {
     for (let index = 0; index < remaining - assigned; index += 1) units[remainders[index].name] += 1;
   }
 
-  const result = {};
-  for (const name of names) {
-    result[name] = pinned[name] !== undefined ? pinned[name] : (units[name] ?? 0) * 5;
-  }
-  return result;
+  return Object.fromEntries(names.map(name => [name, pinned[name] ?? (units[name] ?? 0) * 5]));
 }
 
 function reportProjects(data) {
@@ -222,11 +218,12 @@ function reportProjects(data) {
   });
 }
 
-/**
- * Renders the final report body. Percentages come from `allocatePercentages`, so
- * the caller never has to keep 5% multiples and the 100% sum consistent itself.
- */
-export function renderReport(input) {
+// Both renderers accept raw input or a model prepared here. Never trust derived
+// fields supplied by a tool call or JSON file as evidence of validation.
+const preparedModels = new WeakSet();
+
+export function prepareReportModel(input) {
+  if (preparedModels.has(input)) return input;
   const data = input && typeof input === 'object' ? input : {};
   const { since, until } = data;
   if (!isValidDate(since) || !isValidDate(until)) throw new RangeError('since 和 until 必须是 YYYY-MM-DD');
@@ -235,27 +232,14 @@ export function renderReport(input) {
   const period = `统计周期 ${formatRange(since, until)}`;
   const projects = reportProjects(data);
   const warning = typeof data.partial_warning === 'string' ? data.partial_warning.trim() : '';
-  if (projects.length === 0) {
-    return warning
-      ? `${period}。${warning}，不能据此认定本周期没有提交。`
-      : `${period}。本周期未查询到你的 GitLab 提交。`;
-  }
-
   const percentages = allocatePercentages(
     Object.fromEntries(projects.map(project => [project.name, project.commits])),
     data.percentages,
   );
-  const blocks = [];
-  const ordered = [...projects].sort((left, right) => percentages[right.name] - percentages[left.name]
-    || right.commits - left.commits
-    || projects.indexOf(left) - projects.indexOf(right));
-  for (const project of ordered) {
-    blocks.push(`${project.name} · ${project.commits} 个提交 · ${percentages[project.name]}%`);
-    project.items.forEach((item, index) => {
-      const marker = index < 20 ? String.fromCodePoint(0x2460 + index) : `${index + 1}.`;
-      blocks.push(`${marker} ${item}`);
-    });
-  }
+  for (const project of projects) project.percentage = percentages[project.name];
+  // Stable sort keeps the original order when both keys tie.
+  projects.sort((a, b) => b.percentage - a.percentage || b.commits - a.commits);
+  const totalCommits = projects.reduce((sum, project) => sum + project.commits, 0);
 
   const basis = data.percentages ? '占比按你的指定比例分配' : '占比按提交数量估算，为初值';
   let footer = `${period}，${basis}，台账请自行填写。`;
@@ -264,8 +248,25 @@ export function renderReport(input) {
     : [];
   if (inactive.length > 0) footer += `本周期 ${inactive.join('、')} 没有你的提交。`;
   if (warning) footer += ' ' + warning;
-  blocks.push(footer);
-  return blocks.join('\n\n');
+  const model = { since, until, period, projects, totalCommits, basis, inactive, warning, footer };
+  preparedModels.add(model);
+  return model;
+}
+
+export function numberedItems(items) {
+  return items.map((item, index) => `${index + 1}. ${item}`).join('\n');
+}
+
+export function renderReport(input) {
+  const { period, projects, warning, footer } = prepareReportModel(input);
+  if (!projects.length) {
+    return warning
+      ? `${period}。${warning}，不能据此认定本周期没有提交。`
+      : `${period}。本周期未查询到你的 GitLab 提交。`;
+  }
+  const blocks = projects.map(({ name, commits, percentage, items }) =>
+    `[${name}]（${commits} 个提交 · ${percentage}%）\n\n${numberedItems(items)}`);
+  return [...blocks, footer].join('\n\n');
 }
 
 /** Attribute each SHA to the first matching source in configured order. */

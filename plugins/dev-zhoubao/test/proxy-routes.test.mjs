@@ -192,10 +192,13 @@ test('the proxy is owner-only, sealed at rest, and groups commits into shares', 
       ],
       inactive_projects: ['桥梁工作台'],
     }, exec());
-    assert.match(rendered.report, /^魔方 · 3 个提交 · 60%$/mu);
-    assert.match(rendered.report, /^buildo · 2 个提交 · 40%$/mu);
-    assert.match(rendered.report, /^① 通用对话：补齐消息引导$/mu);
+    assert.match(rendered.report, /^\[魔方\]（3 个提交 · 60%）\n\n1\. 通用对话：补齐消息引导/mu);
+    assert.match(rendered.report, /^\[buildo\]（2 个提交 · 40%）\n\n1\. 消息中心：增加站内通知/mu);
     assert.match(rendered.report, /台账请自行填写/u);
+    assert.equal(rendered.excelPath, null);
+    assert.match(rendered.excelSkippedReason, /本机工作区/u);
+    assert.equal(tool.isConcurrencySafe(), false);
+    assert.equal(tool.presentCall().kind, 'write');
   });
 
   await t.test('logging out drops the grant and the tools stop working', async () => {
@@ -208,6 +211,8 @@ test('the proxy is owner-only, sealed at rest, and groups commits into shares', 
   await t.test('the weekly workflow registers its skill and local setup tools', async () => {
     const skill = server.sections.find(section => section.name === 'gitlab-weekly-report');
     assert.match(skill.content, /zhoubao_scan_local，省略 paths.*lastCommitDate、existingLocalSources 和 coveredBy.*直接调用 zhoubao_configure_local_source.*DSH 审批卡确认一次/su);
+    assert.match(skill.content, /功能研发：完成了.*Bug 修复：修复了.*功能移除：移除了/su);
+    assert.match(skill.content, /原样输出.*report.*不要把周报改写成 Markdown 表格.*不要在回复中写 <br>.*excelPath/su);
     assert.deepEqual([...server.tools.keys()].sort(), [
       'gitlab_collect', 'gitlab_commit_diff', 'gitlab_file_slice', 'weekly_render',
       'zhoubao_configure_local_source', 'zhoubao_scan_local',

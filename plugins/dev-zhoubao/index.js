@@ -6,8 +6,9 @@ import {
   browseDirectories, collectLocal, coversRepository, localDiff, localDirectory, localFile, normalizeLocalPaths, scanLocalRoots, validatePaths,
 } from './local-git.js';
 import {
-  groupCollection, renderReport, resolveRange, todayInZone,
+  groupCollection, prepareReportModel, renderReport, resolveRange, todayInZone,
 } from './weekly.js';
+import { writeWeeklyXlsx } from './excel.js';
 
 const name = 'dev-zhoubao';
 const inject = ['webServer', 'credentials', 'skills', 'tools', 'approval'];
@@ -305,8 +306,14 @@ export function apply(ctx) {
       '方案明确时，简要说明推荐的目录、深度和邮箱，直接调用 zhoubao_configure_local_source，让用户在 DSH 审批卡确认一次。预期目录缺失或选择不明确时，才向用户澄清或先用 zhoubao_scan_local(paths) 定向扫描。',
       '按用户给定的东八区日期调用 gitlab_collect，从已启用的 Local Git、GitLab、Gitea、GitHub、Gitee 和 GitCode 仓库采集。核对 sources、incomplete 和 warnings。没有提交时如实说明。',
       '选择覆盖主要主题的代表性提交，将 repositories[] 的 sourceId 和 path（本机可用 id）分别作为 sourceId 和 repo 传给 gitlab_commit_diff、gitlab_file_slice。使用 gitlab_commit_diff 阅读实际差异。遇到截断时用 gitlab_file_slice 补读同一提交的相关行。',
-      '合并同主题改动，仅依据证据描述工作。调用 weekly_render，以「项目名 · N 个提交 · P%」及 ①②③ 条目输出正文。',
+      '合并同主题改动，仅依据提交和差异归纳成果，不推测原因。每条成果按组长规范撰写，不预加编号：',
+      'xxx 功能研发：完成了 xxx 功能，具体修改项包括 xxx。',
+      'xxx Bug 修复：修复了 xxx 问题，具体处理项包括 xxx。',
+      'xxx 功能移除：移除了 xxx 功能，原因是 xxx。',
+      '功能优化、重构、运维部署等其他工作也按「主题 类型：结论，具体修改项/处理项/原因。」撰写。',
       '占比按提交数分配，步长 5%，非空周期合计 100%。仅在用户指定时调整。读取不全时填写 partial_warning。',
+      '调用 weekly_render，原样输出返回的 report 正文，保留「[项目名]（N 个提交 · P%）」、空行和 1.、2.、3. 编号。不要把周报改写成 Markdown 表格，也不要在回复中写 <br>。',
+      '若返回 excelPath，在正文后另附同步生成的 .xlsx 文件路径。若返回 excelSkippedReason，说明跳过导出的原因。',
     ].join('\n'),
   }), 'GitLab weekly workflow');
 
@@ -451,7 +458,7 @@ export function apply(ctx) {
     }, required: ['ref', 'path'],
   }, (args, exec) => fileOf(args, exec.signal));
 
-  registerTool('weekly_render', '把项目与工作条目排成最终周报文本：占比为 5% 的整数倍且合计 100%，条目用 ①②③。返回的 report 就是要原样输出的正文。', {
+  registerTool('weekly_render', '按项目生成带编号的周报正文 report，默认在本机工作区导出 Excel 并返回 excelPath。同名文件会被覆盖。', {
     type: 'object', properties: {
       since: { type: 'string', description: '统计起始日期 YYYY-MM-DD' },
       until: { type: 'string', description: '统计结束日期 YYYY-MM-DD' },
@@ -471,11 +478,33 @@ export function apply(ctx) {
       percentages: { type: 'object', additionalProperties: true, description: '仅当用户明确指定占比时传入，值必须是 5 的倍数' },
       inactive_projects: { type: 'array', items: { type: 'string' }, description: '本周期没有提交的逻辑项目' },
       partial_warning: { type: 'string', description: '读取不全时的说明，例如遗漏的仓库' },
+      export_excel: { type: 'boolean', description: '是否在当前工作区同步导出 .xlsx 周报文件，默认 true' },
+      excel_filename: { type: 'string', description: '可选，工作区内导出的 Excel 文件名（默认 周报_<since>_<until>.xlsx）' },
     }, required: ['since', 'until', 'projects'],
-  }, async (args) => {
-    const report = renderReport(args);
-    return { report };
-  });
+  }, async (args, exec) => {
+    const model = prepareReportModel(args);
+    const report = renderReport(model);
+    if (args.export_excel === false || !model.projects.length) return { report, excelPath: null };
+    if (exec?.host && exec.host !== 'local') {
+      return { report, excelPath: null, excelSkippedReason: '远程会话不支持导出 Excel 到本机工作区。' };
+    }
+    const workingDirectory = ctx.get?.('workingDirectory') ?? ctx.workingDirectory;
+    const cwd = (typeof exec?.cwd === 'string' && exec.cwd.trim())
+      ? exec.cwd.trim()
+      : (exec?.agent && typeof workingDirectory?.ensure === 'function'
+        ? await workingDirectory.ensure(exec.agent, exec.signal)
+        : exec?.agent?.session?.header?.cwd);
+    if (typeof cwd !== 'string' || !cwd.trim()) {
+      return { report, excelPath: null, excelSkippedReason: '宿主未提供本机工作区目录，已跳过 Excel 导出。' };
+    }
+    try {
+      const excel = await writeWeeklyXlsx(model, { cwd, filename: args.excel_filename });
+      return { report, ...excel };
+    } catch (error) {
+      if (error instanceof RangeError) throw error;
+      throw new RepositoryError('export-failed', '无法写入 Excel，请检查目录权限或关闭占用该文件的程序。', { cause: error });
+    }
+  }, true);
 }
 
 export { name, inject };

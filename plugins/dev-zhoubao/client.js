@@ -314,23 +314,6 @@ window.__ModuleLoader__.load({
       const enabled = sources.filter(s => s.enabled).length;
       const [period, setPeriod] = React.useState('本周');
       const [revision, refresh] = React.useReducer(n => n + 1, 0);
-      const lastCheck = React.useRef(Date.now());
-      const { open, check } = connection;
-      React.useEffect(() => {
-        function refreshOnReturn() {
-          const now = Date.now();
-          if (open || document.visibilityState !== 'visible' || now - lastCheck.current < 3000) return;
-          lastCheck.current = now;
-          check();
-          refresh();
-        }
-        document.addEventListener('visibilitychange', refreshOnReturn);
-        window.addEventListener('focus', refreshOnReturn);
-        return () => {
-          document.removeEventListener('visibilitychange', refreshOnReturn);
-          window.removeEventListener('focus', refreshOnReturn);
-        };
-      }, [open, check]);
       const read = panel.useRead(api, 'collect', state.status === 'ready' ? { range: period } : null, revision, true);
       const data = read.value;
       const prompt = data && '请用 gitlab-weekly-report 生成我的' + period + '开发周报。统计周期 ' + data.range.since + ' ～ ' +

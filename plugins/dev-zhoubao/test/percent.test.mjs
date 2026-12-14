@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allocatePercentages, logicalName, renderReport } from '../weekly.js';
+import { allocatePercentages, logicalName, prepareReportModel, renderReport } from '../weekly.js';
 
 const sum = shares => Object.values(shares).reduce((left, right) => left + right, 0);
 
@@ -31,6 +31,11 @@ test('zero-weight projects split evenly instead of dividing by zero', () => {
   assert.deepEqual(allocatePercentages({ A: 0, B: 0 }), { A: 50, B: 50 });
 });
 
+test('project names that match Object properties still receive numeric shares', () => {
+  const weights = { constructor: 2, ['__proto__']: 1, toString: 1 };
+  assert.deepEqual(allocatePercentages(weights), { constructor: 50, ['__proto__']: 25, toString: 25 });
+});
+
 test('repositories map to logical projects by exact name, then glob', () => {
   const mapping = {
     logicalProjects: [
@@ -54,14 +59,29 @@ test('the report orders by share, numbers items and keeps the footer honest', ()
     ],
     inactive_projects: ['桥梁工作台'],
   });
-  const lines = report.split('\n\n');
-  assert.equal(lines[0], '魔方 · 34 个提交 · 85%');
-  assert.equal(lines[1], '① 通用对话：补齐消息引导');
-  assert.equal(lines[2], '② 文件与权限：统一预览名称');
-  assert.equal(lines[3], 'buildo · 6 个提交 · 15%');
-  assert.equal(lines[4], '① 消息中心：增加站内通知');
-  assert.match(lines[5], /^统计周期 2026-11-30 ～ 2026-12-04，占比按提交数量估算，为初值，台账请自行填写。/u);
-  assert.match(lines[5], /本周期 桥梁工作台 没有你的提交。/u);
+  assert.equal(report, [
+    '[魔方]（34 个提交 · 85%）',
+    '1. 通用对话：补齐消息引导\n2. 文件与权限：统一预览名称',
+    '[buildo]（6 个提交 · 15%）',
+    '1. 消息中心：增加站内通知',
+    '统计周期 2026-11-30 ～ 2026-12-04，占比按提交数量估算，为初值，台账请自行填写。本周期 桥梁工作台 没有你的提交。',
+  ].join('\n\n'));
+});
+
+test('the shared model sorts by share, commits and input order without losing pins', () => {
+  const input = {
+    since: '2026-11-30', until: '2026-12-04',
+    projects: ['B', 'D', 'C', 'A'].map((name, i) => ({ name, commits: [2, 3, 3, 1][i], items: ['  完成\n 调整  '] })),
+    percentages: { A: 40, B: 20, C: 20, D: 20 },
+    partial_warning: ' 仓库读取失败 ',
+  };
+  const model = prepareReportModel(input);
+  assert.deepEqual(model.projects.map(p => p.name), ['A', 'D', 'C', 'B']);
+  assert.deepEqual(model.projects[0], { name: 'A', commits: 1, percentage: 40, items: ['完成 调整'] });
+  assert.equal(model.totalCommits, 9);
+  assert.equal(model.warning, '仓库读取失败');
+  assert.equal(renderReport(model), renderReport(input));
+  assert.equal(input.projects[0].name, 'B');
 });
 
 test('pinned shares and warnings travel into the rendered text', () => {
@@ -72,7 +92,7 @@ test('pinned shares and warnings travel into the rendered text', () => {
     percentages: { A: 80, B: 20 },
     partial_warning: 'buildo/xbuilder-service 读取失败',
   });
-  assert.match(report, /A · 2 个提交 · 80%/u);
+  assert.match(report, /^\[A\]（2 个提交 · 80%）/u);
   assert.match(report, /占比按你的指定比例分配/u);
   assert.match(report, /buildo\/xbuilder-service 读取失败/u);
 });
@@ -80,9 +100,9 @@ test('pinned shares and warnings travel into the rendered text', () => {
 test('an empty period says so instead of inventing work', () => {
   assert.equal(renderReport({ since: '2026-11-30', until: '2026-12-04', projects: [] }),
     '统计周期 2026-11-30 ～ 2026-12-04。本周期未查询到你的 GitLab 提交。');
-  assert.match(
+  assert.equal(
     renderReport({ since: '2026-11-30', until: '2026-12-04', projects: [], partial_warning: '部分仓库读取失败' }),
-    /不能据此认定本周期没有提交。/u,
+    '统计周期 2026-11-30 ～ 2026-12-04。部分仓库读取失败，不能据此认定本周期没有提交。',
   );
 });
 
@@ -95,9 +115,8 @@ test('the report rejects data a human would have to fix by hand', () => {
   assert.throws(() => renderReport({ since: 'nope', until: '2026-12-04', projects: [] }), RangeError);
 });
 
-test('past twenty items the marker falls back to numbers', () => {
+test('decimal numbering is continuous past twenty items', () => {
   const items = Array.from({ length: 21 }, (_, index) => `条目 ${index + 1}`);
   const report = renderReport({ since: '2026-11-30', until: '2026-12-04', projects: [{ name: 'A', commits: 21, items }] });
-  assert.match(report, /⑳ 条目 20/u);
-  assert.match(report, /21\. 条目 21/u);
+  assert.match(report, /19\. 条目 19\n20\. 条目 20\n21\. 条目 21/u);
 });
