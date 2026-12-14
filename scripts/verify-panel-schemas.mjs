@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRuntime = fileURLToPath(new URL('../../eden/.dev/dsh/runtime.json', import.meta.url));
 const runtime = JSON.parse(await readFile(process.argv[2] ?? defaultRuntime, 'utf8'));
-assert.equal(runtime.version, '0.2.3-alpha.4');
+assert.equal(runtime.version, '0.3.0-rc.1');
 const lib = new URL('../../../packages/core/tools/lib/types/', pathToFileURL(resolve(runtime.cli)));
 const { assertObjectJsonSchema } = await import(new URL('json-schema.js', lib));
 const { projectToolSchema } = await import(new URL('schema.js', lib));
