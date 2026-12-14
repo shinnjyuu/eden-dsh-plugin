@@ -80,22 +80,22 @@
         "en": "Browse weekly GitLab commits and prepare a report in Work chat."
       },
       "author": "神兽",
-      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/41df07932653b4811a6a25b99059ea1710385158/plugins/dev-zhoubao/icon.png",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/f67ffcf6669b38da467ecbc9a97dfec891eed26e/plugins/dev-zhoubao/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/dev-zhoubao"
       },
       "versions": [
         {
-          "version": "1.2.3",
-          "publishTimestamp": 1797219227,
+          "version": "1.3.0",
+          "publishTimestamp": 1797225869,
           "engines": {
             "dsh": ">=0.2.3-alpha.3 <0.4.0-0"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "41df07932653b4811a6a25b99059ea1710385158",
+            "commit": "f67ffcf6669b38da467ecbc9a97dfec891eed26e",
             "path": "plugins/dev-zhoubao"
           }
         }
