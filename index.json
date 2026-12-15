@@ -16,22 +16,22 @@
         "en": "Browse, search, and manage ZenTao bugs and stories from Work sessions."
       },
       "author": "方子谦",
-      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/41df07932653b4811a6a25b99059ea1710385158/plugins/zentao-panel/icon.png",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/880700459f692660e91359e16400e8bc7ef7796e/plugins/zentao-panel/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/zentao-panel"
       },
       "versions": [
         {
-          "version": "1.5.4",
-          "publishTimestamp": 1797219227,
+          "version": "1.5.5",
+          "publishTimestamp": 1797296933,
           "engines": {
-            "dsh": ">=0.2.3-alpha.3 <0.4.0-0"
+            "dsh": ">=0.2.3-alpha.3"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "41df07932653b4811a6a25b99059ea1710385158",
+            "commit": "880700459f692660e91359e16400e8bc7ef7796e",
             "path": "plugins/zentao-panel"
           }
         }
@@ -48,22 +48,22 @@
         "en": "Browse Jenkins jobs, builds, and logs, and trigger builds with confirmation from Work."
       },
       "author": "神兽",
-      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/41df07932653b4811a6a25b99059ea1710385158/plugins/jenkins-panel/icon.png",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/880700459f692660e91359e16400e8bc7ef7796e/plugins/jenkins-panel/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/jenkins-panel"
       },
       "versions": [
         {
-          "version": "1.2.2",
-          "publishTimestamp": 1797219227,
+          "version": "1.2.3",
+          "publishTimestamp": 1797296933,
           "engines": {
-            "dsh": ">=0.2.3-alpha.3 <0.4.0-0"
+            "dsh": ">=0.2.3-alpha.3"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "41df07932653b4811a6a25b99059ea1710385158",
+            "commit": "880700459f692660e91359e16400e8bc7ef7796e",
             "path": "plugins/jenkins-panel"
           }
         }
@@ -80,22 +80,22 @@
         "en": "Browse weekly GitLab commits and prepare a report in Work chat."
       },
       "author": "神兽",
-      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/f67ffcf6669b38da467ecbc9a97dfec891eed26e/plugins/dev-zhoubao/icon.png",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/880700459f692660e91359e16400e8bc7ef7796e/plugins/dev-zhoubao/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/dev-zhoubao"
       },
       "versions": [
         {
-          "version": "1.3.0",
-          "publishTimestamp": 1797225869,
+          "version": "1.3.1",
+          "publishTimestamp": 1797296933,
           "engines": {
-            "dsh": ">=0.2.3-alpha.3 <0.4.0-0"
+            "dsh": ">=0.2.3-alpha.3"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "f67ffcf6669b38da467ecbc9a97dfec891eed26e",
+            "commit": "880700459f692660e91359e16400e8bc7ef7796e",
             "path": "plugins/dev-zhoubao"
           }
         }
