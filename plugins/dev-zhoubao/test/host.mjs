@@ -6,6 +6,49 @@ import { apply } from '../index.js';
 export const owner = { principal: { kind: 'owner' } };
 export const exec = () => ({ agent: { session: { id: 'fixture' } }, callId: randomUUID(), signal: new AbortController().signal });
 
+export function assertLosslessJson(value, path = '$', ancestors = new Set()) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || Object.is(value, -0)) {
+      throw new TypeError(`${path} is not a lossless JSON number`);
+    }
+    return;
+  }
+  if (typeof value !== 'object') {
+    throw new TypeError(`${path} has non-JSON value (${typeof value})`);
+  }
+  if (ancestors.has(value)) throw new TypeError(`${path} contains a cyclic reference`);
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      if (Object.getOwnPropertySymbols(value).length > 0 || Object.keys(value).length !== value.length) {
+        throw new TypeError(`${path} is a sparse or decorated array`);
+      }
+      for (let i = 0; i < value.length; i++) {
+        if (!Object.hasOwn(value, i)) throw new TypeError(`${path}[${i}] is a sparse array hole`);
+        assertLosslessJson(value[i], `${path}[${i}]`, ancestors);
+      }
+      return;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype) {
+      throw new TypeError(`${path} is not a plain object`);
+    }
+    if (Object.getOwnPropertySymbols(value).length > 0) {
+      throw new TypeError(`${path} has symbol properties`);
+    }
+    for (const key of Reflect.ownKeys(value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc || !desc.enumerable || !('value' in desc)) {
+        throw new TypeError(`${path}.${String(key)} is not an enumerable data property`);
+      }
+      assertLosslessJson(desc.value, `${path}.${String(key)}`, ancestors);
+    }
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
 export function host(credentials, approval = { request: async () => 'denied' }) {
   const tools = new Map();
   const commands = new Map();
@@ -33,7 +76,14 @@ export function host(credentials, approval = { request: async () => 'denied' }) 
     },
     tools: {
       register(definition) {
-        tools.set(definition.name, definition);
+        tools.set(definition.name, {
+          ...definition,
+          async execute(input, execContext) {
+            const value = await definition.execute(input, execContext);
+            assertLosslessJson(value, definition.name);
+            return value;
+          },
+        });
         return () => {};
       },
     },

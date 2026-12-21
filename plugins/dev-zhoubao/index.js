@@ -194,7 +194,8 @@ export function apply(ctx) {
       return { ...entry, diff: slice, diffTruncated: slice.length < text.length };
     });
     return {
-      projectId, repo, sourceId: source.id,
+      ...(projectId !== undefined ? { projectId } : {}),
+      repo, sourceId: source.id,
       sha,
       pathsOnly,
       files,
@@ -228,7 +229,8 @@ export function apply(ctx) {
       .map((line, index) => `${startLine + index}: ${line}`)
       .join('\n');
     return {
-      projectId, sourceId: source.id, repo, ref, path, totalLines: lines.length,
+      ...(projectId !== undefined ? { projectId } : {}),
+      sourceId: source.id, repo, ref, path, totalLines: lines.length,
       startLine, endLine: last, content,
       truncated: last < endLine,
     };
@@ -356,7 +358,7 @@ export function apply(ctx) {
       existingLocalSources = (await connections.list())
         .filter(source => source.provider === 'local')
         .map(({ id, name, enabled, localPaths, maxDepth, repos, commitEmails }) =>
-          ({ id, name, enabled, localPaths, maxDepth, repos, commitEmails }));
+          ({ id, name, enabled, localPaths, maxDepth: maxDepth ?? 2, repos, commitEmails }));
     } catch {
       // A credential store failure must not prevent repository discovery.
     }

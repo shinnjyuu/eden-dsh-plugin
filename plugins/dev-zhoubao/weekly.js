@@ -311,7 +311,11 @@ export function groupCollection(sources, results, range, author, mapping) {
     inactiveProjects: incomplete ? [] : knownProjects(mapping).filter(name => !grouped.has(name)) };
   if (sources.length === 1) {
     const [source] = sources;
-    value.me = { account: source.account, username: source.username, email: author.join(',') || source.commitEmails.join(',') || source.commitEmail };
+    value.me = {
+      account: source.account ?? null,
+      username: source.username ?? null,
+      email: author.join(',') || source.commitEmails.join(',') || source.commitEmail || '',
+    };
   }
   return value;
 }

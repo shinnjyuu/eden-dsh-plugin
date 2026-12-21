@@ -55,8 +55,22 @@ export const windowsCredentialProtection = {
 
 function view(source) {
   const { id, name, provider, enabled, baseURL, localPaths, maxDepth, account, username, commitEmails, repos, authMode, commitEmail } = source;
-  return { id, name, provider, enabled, baseURL, localPaths: [...(localPaths ?? [])], maxDepth, account, username,
-    commitEmails: [...commitEmails], repos: [...repos], authMode, commitEmail, hasSecret: Boolean(source.accessToken) };
+  return {
+    id,
+    name,
+    provider,
+    enabled,
+    ...(baseURL !== undefined ? { baseURL } : {}),
+    localPaths: [...(localPaths ?? [])],
+    ...(maxDepth !== undefined ? { maxDepth } : {}),
+    ...(account !== undefined ? { account } : {}),
+    ...(username !== undefined ? { username } : {}),
+    commitEmails: [...commitEmails],
+    repos: [...repos],
+    ...(authMode !== undefined ? { authMode } : {}),
+    ...(commitEmail !== undefined ? { commitEmail } : {}),
+    hasSecret: Boolean(source.accessToken),
+  };
 }
 
 export function createConnections(credentials, protection = windowsCredentialProtection, options = {}) {

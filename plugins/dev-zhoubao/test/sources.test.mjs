@@ -721,3 +721,45 @@ test('a slower collect cannot overwrite a newer explicit refresh', async t => {
   assert.equal((await server.call('collect', range)).totalCommits, 1);
   assert.equal(lists, 2);
 });
+
+test('single local source tool outputs remain lossless JSON across configure, collect, diff and file slice', async t => {
+  const root = await tempDirectory(t);
+  const folder = join(root, 'single-local');
+  const git = await fixtureRepo(folder, 'https://gitea.example.org/team/single-local.git', 'dev@example.org');
+  await git('config', 'user.name', 'Dev');
+  await writeFile(join(folder, 'note.txt'), 'line 1\nline 2\n');
+  await git('add', 'note.txt');
+  await run('git', ['commit', '-q', '-m', 'Add note'], {
+    cwd: folder, timeout: 15000, windowsHide: true,
+    env: { ...process.env, GIT_AUTHOR_DATE: now, GIT_COMMITTER_DATE: now },
+  });
+  const head = (await git('rev-parse', 'HEAD')).stdout.trim();
+
+  const server = serverFixture(t, { request: async () => 'allowed-once' });
+  const configured = await server.tools.get('zhoubao_configure_local_source').execute(
+    { name: 'Single Local', localPaths: [root] },
+    exec(),
+  );
+  assert.equal(configured.ok, true);
+  assert.equal(Object.hasOwn(configured.source, 'baseURL'), false);
+  assert.equal(Object.hasOwn(configured.source, 'account'), false);
+
+  const collected = await server.tools.get('gitlab_collect').execute(range, exec());
+  assert.equal(collected.totalCommits, 1);
+  assert.deepEqual(collected.me, { account: null, username: null, email: '' });
+
+  const target = collected.projects[0].repositories[0];
+  const diff = await server.tools.get('gitlab_commit_diff').execute(
+    { sourceId: target.sourceId, repo: target.id, sha: head },
+    exec(),
+  );
+  assert.equal(Object.hasOwn(diff, 'projectId'), false);
+  assert.equal(diff.files.length, 1);
+
+  const slice = await server.tools.get('gitlab_file_slice').execute(
+    { sourceId: target.sourceId, repo: target.id, ref: head, path: 'note.txt', startLine: 1, endLine: 2 },
+    exec(),
+  );
+  assert.equal(Object.hasOwn(slice, 'projectId'), false);
+  assert.match(slice.content, /1: line 1/u);
+});
