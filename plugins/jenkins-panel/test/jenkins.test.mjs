@@ -113,12 +113,15 @@ test('reads static checkboxes and submits each selected service separately', { s
   const api = client(fixture);
   const detail = await api.job(deployment);
   assert.deepEqual(detail.unsupported, []);
-  assert.deepEqual(detail.parameters[0].choices, ['api', 'worker', '服务三']);
-  assert.throws(() => validateParameters(detail, { SERVICE: [] }), { code: 'bad-request' });
+  assert.deepEqual(detail.parameters.map(parameter => [parameter.name, parameter.type, parameter.choices]), [
+    ['SERVICE', 'checkboxes', ['api', 'worker', '服务三']],
+    ['BASE', 'checkboxes', ['mysql', 'redis', 'nacos']],
+  ]);
   assert.throws(() => validateParameters(detail, { SERVICE: ['api', 'other'] }), { code: 'bad-request' });
   assert.throws(() => validateParameters(detail, { SERVICE: ['api', 'api'] }), { code: 'bad-request' });
   const receipt = await api.start(detail, { SERVICE: ['服务三', 'api'] }, () => {});
   assert.deepEqual(fixture.submitted[0].services, ['api', '服务三']);
+  assert.equal(fixture.submitted[0].parameters.BASE, undefined);
   const queued = await api.overview({});
   assert.deepEqual(queued.jobs.find(item => item.fullName === deployment).queue[0].services, ['api', '服务三']);
   fixture.finish(fixture.submitted[0], 10, { building: true });
@@ -131,7 +134,31 @@ test('reads static checkboxes and submits each selected service separately', { s
   fixture.denyQueue();
   assert.equal((await api.overview({})).queueAvailable, false);
   fixture.denyConfig();
-  assert.deepEqual((await api.job(deployment)).unsupported, ['SERVICE']);
+  assert.deepEqual((await api.job(deployment)).unsupported, ['SERVICE', 'BASE']);
+});
+
+test('requires a checkbox selection across the job instead of in every group', { skip: process.platform !== 'win32' }, async t => {
+  const fixture = await createJenkinsFixture();
+  t.after(fixture.close);
+  const api = client(fixture);
+  const detail = await api.job(deployment);
+  assert.throws(() => validateParameters(detail, {}), { code: 'bad-request', message: '请为 SERVICE、BASE 至少选择一项' });
+  assert.throws(() => validateParameters(detail, { SERVICE: [], BASE: [] }), { code: 'bad-request', message: '请为 SERVICE、BASE 至少选择一项' });
+  assert.throws(() => validateParameters(detail, { SERVICE: 'api' }), { code: 'bad-request' });
+  assert.throws(() => validateParameters(detail, { BASE: ['mysql', 'other'] }), { code: 'bad-request' });
+  assert.throws(() => validateParameters(detail, { SERVICE: ['api'], BASE: ['mysql', 'mysql'] }), { code: 'bad-request' });
+  assert.deepEqual(validateParameters(detail, { SERVICE: ['api'] }), { SERVICE: ['api'], BASE: [] });
+  assert.deepEqual(validateParameters(detail, { BASE: ['nacos', 'mysql'] }), { SERVICE: [], BASE: ['mysql', 'nacos'] });
+
+  const serviceOnly = await api.start(detail, { SERVICE: ['api'] }, () => {});
+  assert.equal(serviceOnly.state, 'queued');
+  assert.deepEqual(fixture.submitted[0].services, ['api']);
+  assert.equal(fixture.submitted[0].parameters.BASE, undefined);
+  const baseOnly = await api.start(detail, { BASE: ['redis'] }, () => {});
+  assert.equal(baseOnly.state, 'queued');
+  assert.deepEqual(fixture.submitted[1].services, []);
+  assert.deepEqual(fixture.submitted[1].bases, ['redis']);
+  assert.equal(fixture.submitted[1].parameters.SERVICE, undefined);
 });
 
 test('keeps two builds of the same job tied to their queue IDs after Jenkins expires their queue entries', async t => {

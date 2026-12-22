@@ -46,6 +46,10 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
     name: 'SERVICE', _class: 'com.cwctravel.hudson.plugins.extended_choice_parameter.ExtendedChoiceParameterDefinition',
     type: 'PT_CHECKBOX', description: '服务列表', defaultParameterValue: {},
   };
+  const baseDefinition = {
+    name: 'BASE', _class: 'com.cwctravel.hudson.plugins.extended_choice_parameter.ExtendedChoiceParameterDefinition',
+    type: 'PT_CHECKBOX', description: '基础组件', defaultParameterValue: {},
+  };
   const servicesOf = attempt => attempt.services.length ? [{ parameters: [
     { name: 'SERVICE', value: attempt.services.join(',') },
     { name: 'PASSWORD', value: 'fixture-private-build-value' },
@@ -121,7 +125,7 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
       if (rest === 'api/json') {
         const definitions = fullName === job ? [branchDefinition, retryDefinition, envDefinition] : fullName === unsupported
           ? [{ name: 'CREDENTIAL', type: 'PasswordParameterDefinition', defaultParameterValue: { value: 'fixture-private-default' } }]
-          : fullName === deployment ? [serviceDefinition] : [];
+          : fullName === deployment ? [serviceDefinition, baseDefinition] : [];
         return json(res, 200, {
           ...item(fullName), property: [{ parameterDefinitions: definitions }], builds: history(fullName),
         });
@@ -148,6 +152,10 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
           + '<name>SERVICE</name><type>PT_CHECKBOX</type><value>api,worker,服务三</value>'
           + '<quoteValue>false</quoteValue><multiSelectDelimiter>,</multiSelectDelimiter>'
           + '</com.cwctravel.hudson.plugins.extended__choice__parameter.ExtendedChoiceParameterDefinition>'
+          + '<com.cwctravel.hudson.plugins.extended__choice__parameter.ExtendedChoiceParameterDefinition>'
+          + '<name>BASE</name><type>PT_CHECKBOX</type><value>mysql,redis,nacos</value>'
+          + '<quoteValue>false</quoteValue><multiSelectDelimiter>,</multiSelectDelimiter>'
+          + '</com.cwctravel.hudson.plugins.extended__choice__parameter.ExtendedChoiceParameterDefinition>'
           + '</parameterDefinitions></hudson.model.ParametersDefinitionProperty></properties></flow-definition>',
         );
       }
@@ -160,7 +168,8 @@ export async function createJenkinsFixture({ autoStart = false } = {}) {
         const fields = new URLSearchParams(Buffer.concat(chunks).toString());
         const parameters = Object.fromEntries(fields);
         const attempt = {
-          job: fullName, id: submitted.length + 1, parameters, crumb, services: fields.getAll('SERVICE'),
+          job: fullName, id: submitted.length + 1, parameters, crumb,
+          services: fields.getAll('SERVICE'), bases: fields.getAll('BASE'),
           method: rest, submittedAt: Date.now(), mode: usingPassword ? 'password' : 'token',
         };
         submitted.push(attempt);

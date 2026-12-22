@@ -186,22 +186,33 @@ export function validateParameters(job, input = {}) {
   for (const key of Object.keys(input)) {
     if (!job.parameters.some(parameter => parameter.name === key)) throw invalid('包含 Jenkins 未定义的构建参数');
   }
-  return Object.fromEntries(job.parameters.map(parameter => {
+  const result = {};
+  const checkboxNames = [];
+  let checkboxSelections = 0;
+  for (const parameter of job.parameters) {
     const value = Object.hasOwn(input, parameter.name) ? input[parameter.name] : parameter.defaultValue;
-    if (parameter.type === 'boolean' && typeof value === 'boolean') return [parameter.name, value];
-    if (parameter.type === 'choice' && parameter.choices.includes(value)) return [parameter.name, value];
-    if (parameter.type === 'checkboxes') {
-      if (!Array.isArray(value) || value.length === 0) throw invalid('请为 ' + parameter.name + ' 至少选择一项');
+    if (parameter.type === 'boolean' && typeof value === 'boolean') {
+      result[parameter.name] = value;
+    } else if (parameter.type === 'choice' && parameter.choices.includes(value)) {
+      result[parameter.name] = value;
+    } else if (parameter.type === 'checkboxes') {
+      if (!Array.isArray(value)) throw invalid('构建参数的值无效：' + parameter.name);
       const selected = new Set(value);
       const canonical = parameter.choices.filter(choice => selected.has(choice));
       if (canonical.length !== value.length) throw invalid('请选择 Jenkins 提供的选项：' + parameter.name);
-      return [parameter.name, canonical];
+      checkboxNames.push(parameter.name);
+      if (canonical.length > 0) checkboxSelections += 1;
+      result[parameter.name] = canonical;
+    } else if ((parameter.type === 'string' || parameter.type === 'text') && typeof value === 'string' && value.length <= 12_000) {
+      result[parameter.name] = value;
+    } else {
+      throw invalid('构建参数的值无效：' + parameter.name);
     }
-    if ((parameter.type === 'string' || parameter.type === 'text') && typeof value === 'string' && value.length <= 12_000) {
-      return [parameter.name, value];
-    }
-    throw invalid('构建参数的值无效：' + parameter.name);
-  }));
+  }
+  // Jenkins leaves unchecked boxes out of the submission, so a group may be empty.
+  // Only require at least one choice across all checkbox groups of the job.
+  if (checkboxNames.length > 0 && checkboxSelections === 0) throw invalid('请为 ' + checkboxNames.join('、') + ' 至少选择一项');
+  return result;
 }
 
 export class JenkinsClient {

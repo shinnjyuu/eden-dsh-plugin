@@ -199,6 +199,17 @@ test('the Windows host persists and restores connection, scopes the proxy, and r
     assert.equal(failed.stages[0].name, 'Test');
     assert.match(failed.log, /Fixture deployment failed/);
     assert.equal(fixture.submitted.length, initial + 1);
+
+    decision = async request => {
+      assert.match(request.reason, /"SERVICE":\[\],"BASE":\["mysql","nacos"\]/);
+      assert.equal(fixture.submitted.length, initial + 1);
+      return 'allowed-once';
+    };
+    const baseReceipt = await tool.execute({ job: deployment, parameters: { BASE: ['nacos', 'mysql'] } }, exec());
+    assert.equal(fixture.submitted.length, initial + 2);
+    assert.deepEqual(baseReceipt.services, []);
+    assert.deepEqual(fixture.submitted.at(-1).bases, ['mysql', 'nacos']);
+    assert.equal(fixture.submitted.at(-1).parameters.SERVICE, undefined);
   });
 
   await t.test('XML edits require approval, validate XML, preserve an encrypted backup and verify the saved config', async () => {
