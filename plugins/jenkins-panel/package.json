@@ -1,6 +1,6 @@
 {
   "name": "@local/jenkins-panel",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "type": "module",
   "private": true,
   "license": "GPL-3.0-only",
