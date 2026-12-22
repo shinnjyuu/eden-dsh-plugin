@@ -48,22 +48,22 @@
         "en": "Browse Jenkins jobs, builds, and logs, and trigger builds with confirmation from Work."
       },
       "author": "神兽",
-      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/880700459f692660e91359e16400e8bc7ef7796e/plugins/jenkins-panel/icon.png",
+      "icon": "https://raw.githubusercontent.com/shinnjyuu/eden-dsh-plugin/a46f79846862f5c4406ea601aadcad712a0e5fcb/plugins/jenkins-panel/icon.png",
       "repository": {
         "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
         "directory": "plugins/jenkins-panel"
       },
       "versions": [
         {
-          "version": "1.2.3",
-          "publishTimestamp": 1797296933,
+          "version": "1.2.4",
+          "publishTimestamp": 1797911095,
           "engines": {
             "dsh": ">=0.2.3-alpha.3"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "880700459f692660e91359e16400e8bc7ef7796e",
+            "commit": "a46f79846862f5c4406ea601aadcad712a0e5fcb",
             "path": "plugins/jenkins-panel"
           }
         }
