@@ -5,11 +5,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRuntime = fileURLToPath(new URL('../../eden/.dev/dsh/runtime.json', import.meta.url));
 const runtime = JSON.parse(await readFile(process.argv[2] ?? defaultRuntime, 'utf8'));
-assert.equal(runtime.version, '0.3.0-rc.1');
-const lib = new URL('../../../packages/core/tools/lib/types/', pathToFileURL(resolve(runtime.cli)));
-const { assertObjectJsonSchema } = await import(new URL('json-schema.js', lib));
-const { projectToolSchema } = await import(new URL('schema.js', lib));
-const { assertToolDefinition } = await import(new URL('entries.js', lib));
+const upstream = JSON.parse(await readFile(new URL('../third_party/dsh-doc/UPSTREAM.json', import.meta.url), 'utf8'));
+assert.equal(runtime.version, upstream.version, 'staged DSH runtime version must match third_party/dsh-doc/UPSTREAM.json');
+assert.ok(runtime.cli, 'missing staged DSH cli path');
+const toolsLib = new URL('../../../packages/core/tools/lib/types/', pathToFileURL(resolve(runtime.cli)));
+const { assertObjectJsonSchema } = await import(new URL('json-schema.js', toolsLib));
+const { projectToolSchema } = await import(new URL('schema.js', toolsLib));
+const { assertToolDefinition } = await import(new URL('entries.js', toolsLib));
 let count = 0;
 const issues = [];
 for (const plugin of ['zentao-panel', 'jenkins-panel', 'dev-zhoubao']) {

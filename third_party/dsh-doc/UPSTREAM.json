@@ -1,8 +1,8 @@
-﻿{
-    "commit":  "bb6cdc38265d7e445b9ae6e18ff025cc918a9b87",
-    "repository":  "https://github.com/deepseek-ai/deepseek-harness.git",
-    "license":  "MIT",
-    "path":  "packages/preset/agent-preset/skills/dsh-doc",
-    "tree":  "f9846b7292eb3fca5a96d28a28554cfae14289dc",
-    "version":  "0.3.0-rc.1"
+{
+  "commit": "e018ed8b99eca2bef24dcd5299146e4e9ab002c4",
+  "repository": "https://github.com/deepseek-ai/deepseek-harness.git",
+  "license": "MIT",
+  "path": "packages/preset/agent-preset/skills/dsh-doc",
+  "tree": "595470dfb7fec18325b317499c1d77e7ef4c6392",
+  "version": "0.4.0-alpha.1"
 }
