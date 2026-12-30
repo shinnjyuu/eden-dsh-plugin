@@ -139,6 +139,20 @@ function previewContentType(bytes) {
   return IMAGE_SIGNATURES.find(([, signature]) => bytes.subarray(0, signature.length).equals(signature))?.[0] ?? null;
 }
 
+/** Read an attachment through an allowed binary endpoint; only a 403 falls back to /read. */
+async function getFileBinary(client, id, endpoint) {
+  try {
+    if (endpoint === 'preview') return await client.getBinary(`/files/${id}/preview?fileID=${id}`);
+    if (endpoint === 'download') return await client.getBinary(`/files/${id}/download`);
+    throw new Error('Unsupported attachment endpoint');
+  } catch (error) {
+    if (endpoint !== 'read' && error?.status === 403) {
+      return client.getBinary(`/files/${id}/read?fileID=${id}`);
+    }
+    throw error;
+  }
+}
+
 /** Tool call budget per process hour. */
 const TOOL_RATE_LIMIT = { windowMs: 60 * 60 * 1000, max: 240 };
 
@@ -418,10 +432,8 @@ function apply(ctx, config) {
       const ext = String(meta?.extension ?? '').trim().replace(/^\./, '').toLowerCase();
       const preview = requestURL.searchParams.get('preview') === '1' || IMAGE_EXTENSIONS.has(ext);
       try {
-        const file = preview
-          ? await client.getBinary(`/files/${id}/preview?fileID=${id}`)
-          : await client.getBinary(`/files/${id}/download`);
-        const contentType = preview ? previewContentType(file.bytes) : file.contentType;
+        const file = await getFileBinary(client, id, preview ? 'preview' : 'download');
+        const contentType = preview ? previewContentType(file.bytes) : (IMAGE_EXTENSIONS.has(ext) ? previewContentType(file.bytes) : file.contentType);
         if (contentType === null) throw new Error('禅道未返回有效的图片');
         res.statusCode = 200;
         res.setHeader('content-type', contentType);
@@ -485,7 +497,7 @@ function apply(ctx, config) {
   register('zentao_file', '查看附件信息或读取图片', { fileId: id, preview: { type: 'boolean' } }, ['fileId'], async (args, exec) => {
     const result = await read('fileMeta')(args, exec);
     if (!args.preview) return result;
-    const { bytes } = await client.getBinary('/files/' + args.fileId + '/preview?fileID=' + args.fileId);
+    const { bytes } = await getFileBinary(client, args.fileId, 'preview');
     const mimeType = previewContentType(bytes);
     if (!mimeType) throw new Error('禅道未返回有效的图片');
     const attachments = ctx.get('attachments');

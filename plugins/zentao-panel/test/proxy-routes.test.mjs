@@ -12,9 +12,9 @@ const config = {
   allowWrites: true,
 };
 
-function registerRoutes(settings = config, edit, tools = [], approve) {
+function registerRoutes(settings = config, edit, tools = [], approve, ctx = {}) {
   const routes = new Map();
-  const ctx = {
+  ctx = {
     effect(fn) { return fn(); },
     webServer: {
       register(route) { routes.set(route.path, route); return () => {}; },
@@ -25,6 +25,7 @@ function registerRoutes(settings = config, edit, tools = [], approve) {
     commands: { register() { return () => {}; } },
     systemPrompt: { section() { return () => {}; } },
     inject(_keys, fn) { fn(this); },
+    ...ctx,
   };
   if (edit) {
     ctx.fiber = { entry: {} };
@@ -448,6 +449,103 @@ test('non-image attachments still use the download endpoint', async (t) => {
   assert.equal(response.headers.get('content-type'), 'application/pdf');
   assert.match(response.headers.get('content-disposition'), /^attachment/);
   assert.deepEqual(download.mock.calls[0].arguments, ['/files/10/download']);
+});
+
+const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQeUAAAAASUVORK5CYII=', 'base64');
+
+function deniedBinary(t, endpoint) {
+  return t.mock.method(ZenTaoClient.prototype, 'getBinary', async path => {
+    if (path.includes(endpoint)) {
+      const error = new Error('禅道文件读取失败：HTTP 403');
+      error.status = 403;
+      throw error;
+    }
+    return { bytes: pngBytes, contentType: 'application/octet-stream', fileName: 'attachment.png' };
+  });
+}
+
+test('preview falls back to read only after a 403 and preserves the image guarding', async (t) => {
+  const upstream = deniedBinary(t, '/preview');
+  const route = registerRoutes().get('/zentao-api/file');
+  const response = await request(route, owner, { url: '/zentao-api/file/16283?preview=1' });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers.get('content-type'), 'image/png');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('content-disposition'), "inline; filename*=UTF-8''attachment.png");
+  assert.deepEqual(response.content, pngBytes);
+  assert.deepEqual(upstream.mock.calls.map(call => call.arguments[0]), [
+    '/files/16283/preview?fileID=16283', '/files/16283/read?fileID=16283',
+  ]);
+});
+
+test('PDF download falls back to read after a 403 but keeps octet-stream downloads unchanged', async (t) => {
+  t.mock.method(ZenTaoClient.prototype, 'fileMeta', async () => ({ extension: 'pdf' }));
+  const upstream = deniedBinary(t, '/download');
+  const route = registerRoutes().get('/zentao-api/file');
+  const response = await request(route, owner, { url: '/zentao-api/file/16284' });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('content-disposition'), "attachment; filename*=UTF-8''attachment.png");
+  assert.deepEqual(response.content, pngBytes);
+  assert.deepEqual([0, 1].map(index => upstream.mock.calls[index].arguments[0]), [
+    '/files/16284/download', '/files/16284/read?fileID=16284',
+  ]);
+  const direct = { bytes: pngBytes, contentType: 'image/png' };
+  upstream.mock.mockImplementationOnce(async () => direct);
+  const other = await request(route, owner, { url: '/zentao-api/file/16285' });
+  assert.equal(other.statusCode, 200);
+  assert.equal(other.headers.get('content-type'), 'image/png');
+  assert.equal(other.headers.get('content-disposition'), 'attachment');
+  assert.equal(upstream.mock.callCount(), 3);
+  assert.deepEqual(upstream.mock.calls[2].arguments, ['/files/16285/download']);
+});
+
+test('proxy preserves non-403 binary errors and rejects an invalid fallback image', async (t) => {
+  for (const status of [404, undefined]) {
+    const error = Object.assign(new Error('file unavailable'), status === undefined ? {} : { status });
+    const upstream = t.mock.method(ZenTaoClient.prototype, 'getBinary', async () => { throw error; });
+    const route = registerRoutes().get('/zentao-api/file');
+    for (const url of ['/zentao-api/file/11?preview=1', '/zentao-api/file/11']) {
+      upstream.mock.resetCalls();
+      const response = await request(route, owner, { url });
+      assert.equal(response.statusCode, 502);
+      assert.equal(JSON.parse(response.content).code, 'upstream-failed');
+      assert.equal(upstream.mock.callCount(), 1);
+    }
+  }
+  t.mock.method(ZenTaoClient.prototype, 'fileMeta', async () => ({ extension: 'pdf' }));
+  t.mock.method(ZenTaoClient.prototype, 'getBinary', async path => {
+    if (path.endsWith('/download')) throw Object.assign(new Error('denied'), { status: 403 });
+    return { bytes: Buffer.from('<html>Sign in</html>'), contentType: 'application/octet-stream' };
+  });
+  const response = await request(registerRoutes().get('/zentao-api/file'), owner, { url: '/zentao-api/file/12?preview=1' });
+  assert.equal(response.statusCode, 502);
+  assert.equal(JSON.parse(response.content).code, 'upstream-failed');
+});
+
+test('zentao_file uses the read fallback after preview is denied', async (t) => {
+  t.mock.method(ZenTaoClient.prototype, 'fileMeta', async () => ({ title: 'screenshot.png' }));
+  const upstream = deniedBinary(t, '/preview');
+  const attachments = [];
+  const tools = [];
+  registerRoutes(config, undefined, tools, undefined, {
+    get: name => name === 'attachments' ? { async saveImage(image) { attachments.push(image); return { id: 'saved' }; } } : undefined,
+  });
+  const tool = tools.find(item => item.name === 'zentao_file');
+  const result = await tool.execute({ fileId: 16285, preview: true }, {});
+  assert.equal(attachments[0].mediaType, 'image/png');
+  assert.deepEqual(attachments[0].data, pngBytes);
+  assert.equal(attachments[0].name, 'screenshot.png');
+  assert.deepEqual(result.attachment, { id: 'saved' });
+  assert.deepEqual(upstream.mock.calls.map(call => call.arguments[0]), [
+    '/files/16285/preview?fileID=16285', '/files/16285/read?fileID=16285',
+  ]);
+  upstream.mock.resetCalls();
+  const missing = Object.assign(new Error('not found'), { status: 404 });
+  upstream.mock.mockImplementationOnce(async () => { throw missing; });
+  await assert.rejects(tool.execute({ fileId: 16285, preview: true }, {}), error => error === missing);
+  assert.deepEqual(upstream.mock.calls.map(call => call.arguments[0]), ['/files/16285/preview?fileID=16285']);
 });
 
 test('requests without an owner are rejected before accessing ZenTao', async (t) => {
