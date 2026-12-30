@@ -23,15 +23,15 @@
       },
       "versions": [
         {
-          "version": "1.5.5",
-          "publishTimestamp": 1797296933,
+          "version": "1.5.6",
+          "publishTimestamp": 1798628475,
           "engines": {
             "dsh": ">=0.2.3-alpha.3"
           },
           "source": {
             "type": "git",
             "url": "https://github.com/shinnjyuu/eden-dsh-plugin",
-            "commit": "880700459f692660e91359e16400e8bc7ef7796e",
+            "commit": "ff7a9292ced676d135d7584b322ea49c9283822f",
             "path": "plugins/zentao-panel"
           }
         }
