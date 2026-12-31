@@ -179,6 +179,36 @@
           }
         }
       ]
+    },
+    {
+      "name": "dsh-devbench-plugin",
+      "title": {
+        "zh": "DevBench 研发工作台",
+        "en": "DevBench"
+      },
+      "description": {
+        "zh": "按工作区管理 Markdown 需求、Git 提交与评审、工作树、后台任务和周报；支持从禅道同步 Bug 与研发需求，并按当前指派开发者筛选。",
+        "en": "Manage Markdown requirements, Git commits and reviews, worktrees, background tasks, and weekly reports by workspace. Syncs ZenTao Bugs and Stories and filters them by current assignee."
+      },
+      "author": "XuXwGit",
+      "icon": "https://raw.githubusercontent.com/XuXwGit/dsh-devbench-plugin/f54b8f6c07fa35ab5d7aa06717073c7f89ed045f/icon.svg",
+      "repository": {
+        "url": "https://github.com/XuXwGit/dsh-devbench-plugin"
+      },
+      "versions": [
+        {
+          "version": "1.2.0",
+          "publishTimestamp": 1798712988,
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/XuXwGit/dsh-devbench-plugin",
+            "commit": "f54b8f6c07fa35ab5d7aa06717073c7f89ed045f"
+          }
+        }
+      ]
     }
   ]
 }
