@@ -207,6 +207,18 @@
             "url": "https://github.com/XuXwGit/dsh-devbench-plugin",
             "commit": "f54b8f6c07fa35ab5d7aa06717073c7f89ed045f"
           }
+        },
+        {
+          "version": "1.0.10",
+          "publishTimestamp": 1798712040,
+          "engines": {
+            "dsh": ">=0.2.1-rc.3 <0.2.2-0 || >=0.2.2-rc.1 <0.3.0-0"
+          },
+          "source": {
+            "type": "git",
+            "url": "https://github.com/XuXwGit/dsh-devbench-plugin",
+            "commit": "0c7736c1b1f2c71c2444fa82b07901f04e82787d"
+          }
         }
       ]
     }
