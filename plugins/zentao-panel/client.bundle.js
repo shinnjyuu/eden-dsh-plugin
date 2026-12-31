@@ -334,13 +334,19 @@ window.__ModuleLoader__.load({
         return 'copied';
       }
 
-      function DiscussInChat({ ctx, prompt, label = '去对话中讨论', secondary = false, onOpen }) {
+      function openNewChatWithPrompt(ctx, text) {
+        if (typeof ctx.uiWorkspace?.startSession !== 'function') return 'unavailable';
+        ctx.uiWorkspace.startSession(undefined, { prompt: text, whenDraftExists: 'replace' });
+        return 'started';
+      }
+
+      function DiscussInChat({ ctx, prompt, label = '去对话中讨论', secondary = false, newSession = false, onOpen }) {
         async function open() {
           onOpen?.();
           let outcome;
           try {
-            outcome = await openChatWithPrompt(ctx, prompt);
-            if (outcome === 'prefilled' || outcome === 'cancelled') return;
+            outcome = newSession ? openNewChatWithPrompt(ctx, prompt) : await openChatWithPrompt(ctx, prompt);
+            if (outcome === 'prefilled' || outcome === 'cancelled' || outcome === 'started') return;
           } catch { /* Offer selectable text when clipboard access is unavailable. */ }
           if (!globalThis.document) return;
           // The button has unmounted after navigation. Show the hint on Work itself.
@@ -970,7 +976,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ep-meta' }, h('span', null, '指派给 ' + (record.assignedTo || '—')),
               h('span', null, '创建人 ' + (record.openedBy || '—')), h('span', null, '优先级 ' + (record.pri || '—')),
               record.severity && h('span', null, '严重程度 ' + record.severity))),
-          h(panel.DiscussInChat, { ctx, prompt })),
+          h(panel.DiscussInChat, { ctx, prompt, newSession: true })),
         sections.filter(([, html]) => html).map(([heading, html]) => h('section', { key: heading },
           h('h3', null, heading), h(RichText, { t, html, baseURL }))),
         read.value.richFiles?.length ? h(Attachments, { t, richFiles: read.value.richFiles }) : null,
@@ -1045,7 +1051,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'layout', 'sessions', 'conversation'],
+      inject: ['slots', 'locale', 'layout', 'sessions', 'conversation', 'uiWorkspace'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(ns, { zh, en }), panelId + ': locale');
         const t = ctx.locale.bind(ns);

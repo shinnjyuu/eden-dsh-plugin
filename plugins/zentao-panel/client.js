@@ -472,7 +472,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ep-meta' }, h('span', null, '指派给 ' + (record.assignedTo || '—')),
               h('span', null, '创建人 ' + (record.openedBy || '—')), h('span', null, '优先级 ' + (record.pri || '—')),
               record.severity && h('span', null, '严重程度 ' + record.severity))),
-          h(panel.DiscussInChat, { ctx, prompt })),
+          h(panel.DiscussInChat, { ctx, prompt, newSession: true })),
         sections.filter(([, html]) => html).map(([heading, html]) => h('section', { key: heading },
           h('h3', null, heading), h(RichText, { t, html, baseURL }))),
         read.value.richFiles?.length ? h(Attachments, { t, richFiles: read.value.richFiles }) : null,
@@ -547,7 +547,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'layout', 'sessions', 'conversation'],
+      inject: ['slots', 'locale', 'layout', 'sessions', 'conversation', 'uiWorkspace'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(ns, { zh, en }), panelId + ': locale');
         const t = ctx.locale.bind(ns);

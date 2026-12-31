@@ -326,13 +326,19 @@ function createPanelUI(React, primitives, iconPath) {
     return 'copied';
   }
 
-  function DiscussInChat({ ctx, prompt, label = '去对话中讨论', secondary = false, onOpen }) {
+  function openNewChatWithPrompt(ctx, text) {
+    if (typeof ctx.uiWorkspace?.startSession !== 'function') return 'unavailable';
+    ctx.uiWorkspace.startSession(undefined, { prompt: text, whenDraftExists: 'replace' });
+    return 'started';
+  }
+
+  function DiscussInChat({ ctx, prompt, label = '去对话中讨论', secondary = false, newSession = false, onOpen }) {
     async function open() {
       onOpen?.();
       let outcome;
       try {
-        outcome = await openChatWithPrompt(ctx, prompt);
-        if (outcome === 'prefilled' || outcome === 'cancelled') return;
+        outcome = newSession ? openNewChatWithPrompt(ctx, prompt) : await openChatWithPrompt(ctx, prompt);
+        if (outcome === 'prefilled' || outcome === 'cancelled' || outcome === 'started') return;
       } catch { /* Offer selectable text when clipboard access is unavailable. */ }
       if (!globalThis.document) return;
       // The button has unmounted after navigation. Show the hint on Work itself.

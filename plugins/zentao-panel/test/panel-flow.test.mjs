@@ -375,6 +375,25 @@ test('a textarea receives native change events and an end caret, and headless us
   assert.equal(calls.at(-1), '备用');
 });
 
+test('讨论入口在全新会话中预填可编辑提示词', async () => {
+  const calls = [];
+  const ctx = {
+    uiWorkspace: { startSession: (...args) => calls.push(args) },
+    layout: { selectPanel: () => assert.fail('不应切换到当前会话') },
+  };
+  const h = (type, props, ...children) => typeof type === 'function' ? type(props) : { type, props, children };
+  const panel = vm.runInNewContext(shared + '\ncreatePanelUI({ createElement: h }, {}, "");', {
+    h, __EDEN_PANEL_STYLES__: '', document: { querySelector: () => assert.fail('不应改写当前会话草稿') },
+  });
+  const button = panel.DiscussInChat({ ctx, prompt: '查看禅道 Bug #12', newSession: true });
+  assert.equal(button.children[0], '去对话中讨论');
+  await button.props.onClick();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], undefined);
+  assert.equal(calls[0][1].prompt, '查看禅道 Bug #12');
+  assert.equal(calls[0][1].whenDraftExists, 'replace');
+});
+
 test('提需求 prefills an editable Work draft scoped to the selected product or asks which product to use', async () => {
   const calls = [];
   const editor = { getClientRects: () => [1], closest: () => null };

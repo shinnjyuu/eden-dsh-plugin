@@ -8,7 +8,7 @@ A sidebar panel plugin for the DeepSeek Harness web UI that browses [ZenTao](htt
 
 - Browse bugs and development stories across accessible products or select a single product. Filter by assignee, creator, open status, title or record number.
 - Inspect metadata, reproduction steps, history and inline REST images. A partial product read is marked in the results.
-- Choose **去对话中讨论** to open the active Work conversation with an editable prompt for that record. Send it when ready.
+- Choose **去对话中讨论** to open a new Work conversation with an editable prompt for that record. Send it when ready.
 - The on-demand **zentao-workflow** skill can inspect records and their images. Once you enable writes in connection settings, Work can request approval to reassign a bug with a handoff note. The tool reads the assignee, status and note back from ZenTao.
 - Choose **提需求** to start a Work draft for the selected product. With all products selected, Work asks which product to use. `zentao_draft_story` resolves names and lists fields to clarify. Once writes are enabled, `zentao_create_story` requests one-time approval, creates the story and verifies its ID, product and title by reading it back.
 
